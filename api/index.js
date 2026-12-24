@@ -159846,9 +159846,11 @@ function isAllowedHost(url2, allowedHosts) {
   }
 }
 var DOCUMENT_EXT = /\.(pdf|docx?|odt|xlsx?|ods|zip|rar)$/i;
+var LIFERAY_DOCUMENT = /^\/documents\/d\/.+-(pdf|docx?|odt|xlsx?|ods|zip|rar)(-\d+)?$/i;
 function isDocumentUrl(url2) {
   try {
-    return DOCUMENT_EXT.test(new URL(url2).pathname);
+    const { pathname } = new URL(url2);
+    return DOCUMENT_EXT.test(pathname) || LIFERAY_DOCUMENT.test(pathname);
   } catch {
     return false;
   }
@@ -159864,23 +159866,48 @@ function findEditalNumbers(text4) {
   for (const m of text4.matchAll(EDITAL_NUMBER)) found.add(normalizeEditalNumber(m[1], m[2]));
   return [...found];
 }
-function parseHtml(url2, html3) {
-  const $2 = load(html3);
-  $2("script, style, noscript, iframe, svg").remove();
+function linksOf($2, scope, url2) {
   const links = [];
-  $2("a[href]").each((_, el) => {
+  scope.find("a[href]").each((_, el) => {
     const href = $2(el).attr("href") ?? "";
     const abs = normalizeUrl(href, url2);
     if (!abs) return;
-    const text5 = $2(el).text().replace(/\s+/g, " ").trim() || ($2(el).attr("title") ?? "").trim();
-    links.push({ url: abs, text: text5 });
+    const text4 = $2(el).text().replace(/\s+/g, " ").trim() || ($2(el).attr("title") ?? "").trim();
+    links.push({ url: abs, text: text4 });
   });
+  return links;
+}
+function textOf($2, scope) {
+  const text4 = scope.find("p, li, td, th, h1, h2, h3, h4, dd, dt, div").toArray().filter((el) => $2(el).children("p, li, div, table, ul, ol").length === 0).map((el) => $2(el).text().replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
+  return text4 || scope.text().replace(/\s+/g, " ").trim();
+}
+function parseHtml(url2, html3) {
+  const $2 = load(html3);
+  $2("script, style, noscript, iframe, svg").remove();
+  const links = linksOf($2, $2.root(), url2);
   $2("nav, header, footer, aside, [role='navigation'], .menu, #menu, .breadcrumb, .sidebar").remove();
   const main = $2("main, article, [role='main'], .entry-content, .content, #content").first();
   const scope = main.length ? main : $2("body");
   const title = ($2("h1").first().text() || $2("title").text() || "").replace(/\s+/g, " ").trim();
-  const text4 = scope.find("p, li, td, th, h1, h2, h3, h4, dd, dt, div").toArray().filter((el) => $2(el).children("p, li, div, table, ul, ol").length === 0).map((el) => $2(el).text().replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
-  return { url: url2, title, text: text4 || scope.text().replace(/\s+/g, " ").trim(), links };
+  return { url: url2, title, text: textOf($2, scope), links };
+}
+var TAB_NUMBER = /\b(?:edital|chamada)\b[^\d\n]{0,80}(\d{1,3})\s*\/\s*(\d{4})\b/i;
+function splitEditalTabs(url2, html3) {
+  const $2 = load(html3);
+  $2("script, style, noscript, iframe, svg").remove();
+  const tabs = /* @__PURE__ */ new Map();
+  $2("[role='tab'][aria-controls]").each((_, el) => {
+    const title = $2(el).text().replace(/\s+/g, " ").trim();
+    const m = title.match(TAB_NUMBER);
+    if (!m) return;
+    const id = $2(el).attr("aria-controls");
+    const panel = $2("[role='tabpanel']").filter((_i, p) => $2(p).attr("id") === id).first();
+    if (!panel.length || panel.find("[role='tab']").length) return;
+    const slug = title.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const tabUrl = `${url2}#${slug}`;
+    tabs.set(tabUrl, { number: normalizeEditalNumber(m[1], m[2]), page: { url: tabUrl, title, text: textOf($2, panel), links: linksOf($2, panel, url2) } });
+  });
+  return [...tabs.values()];
 }
 function classifyPage(page) {
   const titleNumbers = findEditalNumbers(page.title);
@@ -163462,6 +163489,7 @@ async function crawlSource(source, opts) {
   }
   const result = {
     opportunityPages: [],
+    opportunityTabs: [],
     categoryPages: [],
     looseDocuments: [],
     errors: [],
@@ -163503,6 +163531,7 @@ async function crawlSource(source, opts) {
     if (kind === "oportunidade") result.opportunityPages.push(page);
     else {
       result.categoryPages.push(page);
+      result.opportunityTabs.push(...splitEditalTabs(finalUrl, fetched.body));
       for (const l of page.links) {
         if (isDocumentUrl(l.url) && isAllowedHost(l.url, source.allowed_hosts)) {
           result.looseDocuments.push({ url: l.url, text: l.text, foundOn: finalUrl });
@@ -163543,13 +163572,15 @@ async function persistCrawl(store, source, crawl, now2 = /* @__PURE__ */ new Dat
     const number4 = findEditalNumbers(page.title)[0];
     if (!byNumber.has(number4)) byNumber.set(number4, page);
   }
-  for (const [number4, page] of byNumber) {
+  const opportunities = [...byNumber].map(([number4, page]) => ({ number: number4, page, isTab: false }));
+  for (const t of crawl.opportunityTabs) opportunities.push({ ...t, isTab: true });
+  for (const { number: number4, page, isTab } of opportunities) {
     const docs = /* @__PURE__ */ new Map();
     for (const l of page.links) {
       if (!isDocumentUrl(l.url) || !isAllowedHost(l.url, source.allowed_hosts)) continue;
       docs.set(l.url, { url: l.url, kind: classifyDocument(l), title: l.text || l.url.split("/").pop() || "documento" });
     }
-    for (const loose of crawl.looseDocuments) {
+    for (const loose of isTab ? [] : crawl.looseDocuments) {
       const kind = classifyDocument({ url: loose.url, text: loose.text });
       if (kind !== "retificacao") continue;
       if (findEditalNumbers(`${loose.text} ${decodeURIComponent(loose.url)}`).includes(number4) && !docs.has(loose.url)) {
@@ -163607,7 +163638,7 @@ async function persistCrawl(store, source, crawl, now2 = /* @__PURE__ */ new Dat
     else stats.inalteradas++;
   }
   const linkedUrls = /* @__PURE__ */ new Set();
-  for (const page of byNumber.values()) for (const l of page.links) linkedUrls.add(l.url);
+  for (const { page } of opportunities) for (const l of page.links) linkedUrls.add(l.url);
   for (const loose of crawl.looseDocuments) {
     if (classifyDocument({ url: loose.url, text: loose.text }) !== "retificacao") continue;
     const numbers = findEditalNumbers(`${loose.text} ${decodeURIComponent(loose.url)}`);

@@ -36,10 +36,13 @@ export function isAllowedHost(url: string, allowedHosts: string[]): boolean {
 }
 
 const DOCUMENT_EXT = /\.(pdf|docx?|odt|xlsx?|ods|zip|rar)$/i;
+/** Portal do GDF (Liferay): "/documents/d/fap/edital-n-01-2026-pdf" e "…-pdf-1" são arquivos sem extensão. */
+const LIFERAY_DOCUMENT = /^\/documents\/d\/.+-(pdf|docx?|odt|xlsx?|ods|zip|rar)(-\d+)?$/i;
 
 export function isDocumentUrl(url: string): boolean {
   try {
-    return DOCUMENT_EXT.test(new URL(url).pathname);
+    const { pathname } = new URL(url);
+    return DOCUMENT_EXT.test(pathname) || LIFERAY_DOCUMENT.test(pathname);
   } catch {
     return false;
   }

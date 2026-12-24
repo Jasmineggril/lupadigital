@@ -73,6 +73,52 @@ describe("situação da chamada", () => {
   });
 });
 
+describe("editais em abas (formato da FAPDF em 2026)", () => {
+  // Estrutura copiada de fap.df.gov.br/editais-fapdf-20261 em 24/12/2026; textos resumidos
+  const tab = (id: string, title: string, body: string) =>
+    `<button role="tab" aria-controls="${id}"><span> ${title} </span></button><div class="collapse" id="${id}" role="tabpanel"><div class="panel-body">${body}</div></div>`;
+  const pdf = (slug: string, text: string) => `<p><a href="/documents/d/fap/${slug}">${text}</a></p>`;
+  const HTML = `<html><body><main><h2>Editais FAPDF 2026</h2><div role="tablist">
+    ${tab("a", "EDITAIS 01, 02 e 03 - PROGRAMA DE DIFUSÃO", `<div role="tablist">${tab("a1", "EDITAL 01/2026 – FAPDF PUBLICA", pdf("edital-n-01-2026-fapdf-publica-pdf", "EDITAL 01/2026 FAPDF PUBLICA") + pdf("extrato_de_retificacao_edital_01_2026-pdf-1", "Extrato da 1ª Retificação do Edital 01/2026"))}</div>`)}
+    ${tab("b", "EDITAL 07/2026 - PROGRAMA FAPDF LEARNING", `<div role="tablist">${tab("b1", "EDITAL 07/2026 - PROGRAMA FAPDF LEARNING", pdf("edital-07-pdf", "Edital 07/2026"))}${tab("b2", "CHAMADA PÚBLICA 01/2026 - BIO LEARNING", pdf("chamada-01-pdf", "Chamada Pública 01/2026"))}</div>`)}
+    ${tab("c", "EDITAL DE CHAMAMENTO PÚBLICO nº 10/2026 Convênio", pdf("chamamento-10-pdf", "Edital"))}
+    ${tab("d", "CHAMADA CNPq/CAPES/FAPDF Nº 13/2026 - PROFIX", pdf("chamada-13-pdf", "Chamada"))}
+  </div></main></body></html>`;
+  const newStore = async () => {
+    const store = new MemoryStore();
+    await store.updateSource("fapdf", { start_urls: [`${BASE}/editais-fapdf-20261`] });
+    return store;
+  };
+  const pages = { [`${BASE}/editais-fapdf-20261`]: HTML };
+
+  it("cadastra cada aba uma vez, sem juntar edital e chamada de mesmo número nem baixar PDF como página", async () => {
+    const store = await newStore();
+    const { fetcher, calls } = fixtureFetcher(pages);
+    const run = await runCollection(store, "fapdf", { fetcher, sleep: noSleep, trigger: "manual", triggeredBy: null });
+    const all = await store.listOpportunities();
+    expect(all.map((o) => o.title).sort()).toEqual([
+      "CHAMADA CNPq/CAPES/FAPDF Nº 13/2026 - PROFIX",
+      "CHAMADA PÚBLICA 01/2026 - BIO LEARNING",
+      "EDITAL 01/2026 – FAPDF PUBLICA",
+      "EDITAL 07/2026 - PROGRAMA FAPDF LEARNING",
+      "EDITAL DE CHAMAMENTO PÚBLICO nº 10/2026 Convênio",
+    ]);
+    expect(calls.length).toBe(1);
+    expect(run.status).toBe("succeeded");
+    const bio = all.find((o) => o.title.includes("BIO"))!;
+    expect(bio.edital_number).toBe("01/2026");
+    expect(bio.documents.map((d) => d.kind)).toEqual(["edital"]); // a retificação do Edital 01 não é dela
+    expect(all.find((o) => o.title.includes("PUBLICA"))!.documents.map((d) => d.kind).sort()).toEqual(["edital", "retificacao"]);
+  });
+
+  it("segunda coleta não duplica", async () => {
+    const store = await newStore();
+    for (let i = 0; i < 2; i++) await runCollection(store, "fapdf", { fetcher: fixtureFetcher(pages).fetcher, sleep: noSleep, trigger: "manual", triggeredBy: null });
+    expect((await store.listOpportunities()).length).toBe(5);
+    expect(store.versions.length).toBe(5);
+  });
+});
+
 describe("coleta", () => {
   it("só cadastra editais individuais, sem categorias, sem sair do domínio, sem baixar PDFs", async () => {
     const store = new MemoryStore();

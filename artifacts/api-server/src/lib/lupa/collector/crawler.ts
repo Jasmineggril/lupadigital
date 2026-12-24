@@ -26,6 +26,8 @@ import {
   findEditalNumbers,
   inferStatus,
   parseHtml,
+  splitEditalTabs,
+  type EditalTab,
   type ParsedPage,
 } from "./parse";
 
@@ -76,6 +78,8 @@ export interface CrawlOptions {
 
 export interface CrawlResult {
   opportunityPages: ParsedPage[];
+  /** Editais publicados como abas de uma mesma página. */
+  opportunityTabs: EditalTab[];
   categoryPages: ParsedPage[];
   /** Documentos achados em páginas de categoria (podem ser retificações soltas). */
   looseDocuments: Array<{ url: string; text: string; foundOn: string }>;
@@ -96,6 +100,7 @@ export async function crawlSource(source: OpportunitySource, opts: CrawlOptions)
   }
   const result: CrawlResult = {
     opportunityPages: [],
+    opportunityTabs: [],
     categoryPages: [],
     looseDocuments: [],
     errors: [],
@@ -140,6 +145,7 @@ export async function crawlSource(source: OpportunitySource, opts: CrawlOptions)
     if (kind === "oportunidade") result.opportunityPages.push(page);
     else {
       result.categoryPages.push(page);
+      result.opportunityTabs.push(...splitEditalTabs(finalUrl, fetched.body));
       for (const l of page.links) {
         if (isDocumentUrl(l.url) && isAllowedHost(l.url, source.allowed_hosts)) {
           result.looseDocuments.push({ url: l.url, text: l.text, foundOn: finalUrl });
@@ -201,14 +207,19 @@ export async function persistCrawl(store: LupaStore, source: OpportunitySource, 
     if (!byNumber.has(number)) byNumber.set(number, page);
   }
 
-  for (const [number, page] of byNumber) {
+  // Abas não são agrupadas por número: "Edital 01/2026" e "Chamada Pública 01/2026" são chamadas diferentes
+  const opportunities = [...byNumber].map(([number, page]) => ({ number, page, isTab: false }));
+  for (const t of crawl.opportunityTabs) opportunities.push({ ...t, isTab: true });
+
+  for (const { number, page, isTab } of opportunities) {
     const docs = new Map<string, OpportunityDocument>();
     for (const l of page.links) {
       if (!isDocumentUrl(l.url) || !isAllowedHost(l.url, source.allowed_hosts)) continue;
       docs.set(l.url, { url: l.url, kind: classifyDocument(l), title: l.text || l.url.split("/").pop() || "documento" });
     }
     // Retificação solta (em página de categoria) só é vinculada se citar o MESMO número
-    for (const loose of crawl.looseDocuments) {
+    // A aba já traz os próprios documentos; o número sozinho não a identifica
+    for (const loose of isTab ? [] : crawl.looseDocuments) {
       const kind = classifyDocument({ url: loose.url, text: loose.text });
       if (kind !== "retificacao") continue;
       if (findEditalNumbers(`${loose.text} ${decodeURIComponent(loose.url)}`).includes(number) && !docs.has(loose.url)) {
@@ -270,7 +281,7 @@ export async function persistCrawl(store: LupaStore, source: OpportunitySource, 
   }
 
   const linkedUrls = new Set<string>();
-  for (const page of byNumber.values()) for (const l of page.links) linkedUrls.add(l.url);
+  for (const { page } of opportunities) for (const l of page.links) linkedUrls.add(l.url);
   for (const loose of crawl.looseDocuments) {
     if (classifyDocument({ url: loose.url, text: loose.text }) !== "retificacao") continue;
     const numbers = findEditalNumbers(`${loose.text} ${decodeURIComponent(loose.url)}`);

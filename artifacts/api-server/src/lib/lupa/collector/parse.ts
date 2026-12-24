@@ -48,22 +48,19 @@ export function findEditalNumbers(text: string): string[] {
   return [...found];
 }
 
-export function parseHtml(url: string, html: string): ParsedPage {
-  const $ = cheerio.load(html);
-  $("script, style, noscript, iframe, svg").remove();
+function linksOf($: cheerio.CheerioAPI, scope: ReturnType<cheerio.CheerioAPI>, url: string): PageLink[] {
   const links: PageLink[] = [];
-  $("a[href]").each((_, el) => {
+  scope.find("a[href]").each((_, el) => {
     const href = $(el).attr("href") ?? "";
     const abs = normalizeUrl(href, url);
     if (!abs) return;
     const text = $(el).text().replace(/\s+/g, " ").trim() || ($(el).attr("title") ?? "").trim();
     links.push({ url: abs, text });
   });
-  // Conteúdo principal, sem menus/rodapé, para não confundir a classificação
-  $("nav, header, footer, aside, [role='navigation'], .menu, #menu, .breadcrumb, .sidebar").remove();
-  const main = $("main, article, [role='main'], .entry-content, .content, #content").first();
-  const scope = main.length ? main : $("body");
-  const title = ($("h1").first().text() || $("title").text() || "").replace(/\s+/g, " ").trim();
+  return links;
+}
+
+function textOf($: cheerio.CheerioAPI, scope: ReturnType<cheerio.CheerioAPI>): string {
   const text = scope
     .find("p, li, td, th, h1, h2, h3, h4, dd, dt, div")
     .toArray()
@@ -71,7 +68,49 @@ export function parseHtml(url: string, html: string): ParsedPage {
     .map((el) => $(el).text().replace(/\s+/g, " ").trim())
     .filter(Boolean)
     .join("\n");
-  return { url, title, text: text || scope.text().replace(/\s+/g, " ").trim(), links };
+  return text || scope.text().replace(/\s+/g, " ").trim();
+}
+
+export function parseHtml(url: string, html: string): ParsedPage {
+  const $ = cheerio.load(html);
+  $("script, style, noscript, iframe, svg").remove();
+  const links = linksOf($, $.root(), url);
+  // Conteúdo principal, sem menus/rodapé, para não confundir a classificação
+  $("nav, header, footer, aside, [role='navigation'], .menu, #menu, .breadcrumb, .sidebar").remove();
+  const main = $("main, article, [role='main'], .entry-content, .content, #content").first();
+  const scope = main.length ? main : $("body");
+  const title = ($("h1").first().text() || $("title").text() || "").replace(/\s+/g, " ").trim();
+  return { url, title, text: textOf($, scope), links };
+}
+
+/** Título de aba: "EDITAL DE CHAMAMENTO PÚBLICO nº 10/2026", "CHAMADA CNPq/CAPES/FAPDF Nº 13/2026"… */
+const TAB_NUMBER = /\b(?:edital|chamada)\b[^\d\n]{0,80}(\d{1,3})\s*\/\s*(\d{4})\b/i;
+
+export interface EditalTab {
+  number: string;
+  page: ParsedPage;
+}
+
+/**
+ * Página única com um edital por aba (formato da FAPDF em 2026). Cada aba vira uma página própria,
+ * com URL "#titulo-da-aba". Aba que contém outras abas é só agrupador e é ignorada.
+ */
+export function splitEditalTabs(url: string, html: string): EditalTab[] {
+  const $ = cheerio.load(html);
+  $("script, style, noscript, iframe, svg").remove();
+  const tabs = new Map<string, EditalTab>();
+  $("[role='tab'][aria-controls]").each((_, el) => {
+    const title = $(el).text().replace(/\s+/g, " ").trim();
+    const m = title.match(TAB_NUMBER);
+    if (!m) return;
+    const id = $(el).attr("aria-controls");
+    const panel = $("[role='tabpanel']").filter((_i, p) => $(p).attr("id") === id).first();
+    if (!panel.length || panel.find("[role='tab']").length) return;
+    const slug = title.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const tabUrl = `${url}#${slug}`;
+    tabs.set(tabUrl, { number: normalizeEditalNumber(m[1], m[2]), page: { url: tabUrl, title, text: textOf($, panel), links: linksOf($, panel, url) } });
+  });
+  return [...tabs.values()];
 }
 
 export function classifyPage(page: ParsedPage): PageKind {

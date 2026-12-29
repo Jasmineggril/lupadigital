@@ -30,7 +30,7 @@ import {
   generatePlanetario,
   chatNiasci,
 } from "../lib/aiService";
-import { getReqUserId } from "../lib/supabase";
+import { getReqUserId, requireAuth } from "../lib/supabase";
 import { classifyAiError } from "../lib/processingErrors";
 import { httpSelectTwoFilters } from "../lib/db-http";
 
@@ -53,7 +53,7 @@ const LatteAnalyzeSchema = z.object({
  * Corpo: { text: string } — texto extraído do PDF ou colado pelo usuário
  * Resposta: objeto com resumo, timeline, competências, publicações, áreas, sugestões
  */
-router.post("/niasci/elattes/analyze", async (req, res): Promise<void> => {
+router.post("/niasci/elattes/analyze", requireAuth(), async (req, res): Promise<void> => {
   const parsed = LatteAnalyzeSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Texto inválido." });
@@ -87,7 +87,7 @@ const ArtigoAnalyzeSchema = z.object({
  * Corpo: { text: string } — texto completo do artigo
  * Resposta: objeto com título, tipo, resumo, objetivo, metodologia, resultados, etc.
  */
-router.post("/niasci/artigos/analyze", async (req, res): Promise<void> => {
+router.post("/niasci/artigos/analyze", requireAuth(), async (req, res): Promise<void> => {
   const parsed = ArtigoAnalyzeSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Texto inválido." });
@@ -123,7 +123,7 @@ const ProjetoAnalyzeSchema = z.object({
  * Corpo: { description: string } — descrição livre do projeto
  * Resposta: plano completo com objetivos, equipe, cronograma, riscos, etc.
  */
-router.post("/niasci/projetos/analyze", async (req, res): Promise<void> => {
+router.post("/niasci/projetos/analyze", requireAuth(), async (req, res): Promise<void> => {
   const parsed = ProjetoAnalyzeSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Descrição inválida." });
@@ -181,7 +181,7 @@ const PlanetarioGenerateSchema = z.object({
  * Corpo: { topic: string, audience: "criancas"|"jovens"|"adultos"|"geral" }
  * Resposta: roteiro, curiosidades, quiz, slides, glossário e fontes
  */
-router.post("/niasci/planetario/generate", async (req, res): Promise<void> => {
+router.post("/niasci/planetario/generate", requireAuth(), async (req, res): Promise<void> => {
   const parsed = PlanetarioGenerateSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Dados inválidos." });
@@ -344,7 +344,7 @@ export function buildStructuredContext(resultJson: Record<string, unknown>): str
  * Corpo: { messages: {role, content}[], context?: string, historyId?: number }
  * Resposta: { reply: string } — resposta do assistente
  */
-router.post("/niasci/chat", async (req, res): Promise<void> => {
+router.post("/niasci/chat", requireAuth(), async (req, res): Promise<void> => {
   const parsed = ChatSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Dados da mensagem inválidos." });
@@ -352,7 +352,8 @@ router.post("/niasci/chat", async (req, res): Promise<void> => {
   }
 
   const userId = getReqUserId(req);
-  let finalContext = parsed.data.context || "";
+  const serverSections: string[] = [];
+  let structuredContext = false;
 
   if (parsed.data.historyId && userId) {
     try {
@@ -373,7 +374,8 @@ router.post("/niasci/chat", async (req, res): Promise<void> => {
       if (typeof row.resultJson === "object" && row.resultJson !== null) {
         const structuredCtx = buildStructuredContext(row.resultJson as Record<string, unknown>);
         if (structuredCtx) {
-          finalContext = `ANÁLISE SALVA DO EDITAL (fonte única de verdade — use APENAS estes fatos):\n\n${structuredCtx}`;
+          serverSections.push(`ANÁLISE SALVA DO EDITAL (fonte única de verdade — use APENAS estes fatos):\n\n${structuredCtx}`);
+          structuredContext = true;
         }
       }
     } catch (err) {
@@ -383,14 +385,13 @@ router.post("/niasci/chat", async (req, res): Promise<void> => {
   }
 
   // Participação/projeto escolhidos: só os da própria conta (404 genérico, sem revelar se existe)
-  const extra: string[] = [];
   if (userId && parsed.data.participationId) {
     const part = await getStore().getParticipation(userId, parsed.data.participationId).catch(() => null);
     if (!part) {
       res.status(404).json({ error: "Participação não encontrada." });
       return;
     }
-    extra.push(participationAssistantContext(part));
+    serverSections.push(participationAssistantContext(part));
   }
   if (userId && parsed.data.projectId) {
     const rows = await httpSelectTwoFilters("research_projects", "id", parsed.data.projectId, "user_id", userId, { limit: 1 }).catch(() => []);
@@ -407,15 +408,21 @@ router.post("/niasci/chat", async (req, res): Promise<void> => {
     if (manual?.stages?.length) lines.push(`ETAPAS: ${manual.stages.slice(0, 20).map((s) => `${s.name} (${s.status})`).join("; ")}`);
     if (plan) lines.push(`PLANO (resumo): ${JSON.stringify(plan).slice(0, 2500)}`);
     lines.push(`ONDE CONTINUAR: /niasci/projetos?projeto=${String(prj.id)}`);
-    extra.push(lines.join("\n"));
+    serverSections.push(lines.join("\n"));
   }
-  if (extra.length) finalContext = [finalContext, ...extra].filter(Boolean).join("\n\n");
+
+  const serverContext = serverSections.join("\n\n") || undefined;
 
   try {
     const reply = await chatNiasci(
       parsed.data.messages,
-      finalContext || parsed.data.context,
-      { userId },
+      serverContext ?? parsed.data.context,
+      {
+        userId,
+        structuredContext,
+        userContext: serverContext ? parsed.data.context : undefined,
+        contextFromServer: Boolean(serverContext),
+      },
     );
     res.json({ reply });
   } catch (err) {

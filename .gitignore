@@ -53,8 +53,7 @@ Thumbs.db
 .cache/
 .local/
 
-# GitHub Actions — não commitado (token sem scope workflow)
-.github/
+# Ambiente local e Vercel
 .vercel
 .env*
 .tokens.json

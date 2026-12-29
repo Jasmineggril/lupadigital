@@ -20,8 +20,8 @@ export default function ImpactoSocial() {
       <ContentSection id="quem" title="Para quem serve hoje">
         <TermList
           items={[
-            { t: "Docentes e pesquisadores da UnDF", d: "Catálogo de editais da FAPDF, recomendações explicadas e espaço para organizar a participação." },
-            { t: "Estudantes", d: "Entender editais de bolsas, iniciação científica, extensão e seleções." },
+            { t: "Docentes e pesquisadores (UnDF e demais instituições)", d: "Catálogo de editais (começando pela FAPDF), recomendações explicadas e espaço para organizar a participação." },
+            { t: "Estudantes", d: "Entender editais de bolsas, iniciação científica, extensão, hackathons e seleções." },
             { t: "Quem presta concursos ou seleções", d: "Ver prazos, etapas, documentos e requisitos de qualquer edital que você enviar." },
             { t: "Qualquer pessoa", d: "Analisar um edital público por texto, link ou PDF, sem precisar criar conta." },
           ]}

@@ -141,14 +141,14 @@ describe("buildCanonicalAnalysis", () => {
     expect((result as any).processing?.retryable).toBe(true);
   });
 
-  it("retorna uma resposta de fallback quando o chat da IA é rate-limited", async () => {
+  it("propaga erro quando o chat da IA falha por indisponibilidade/rate limit (sem mascarar em HTTP 200)", async () => {
     process.env.GROQ_API_KEY = "test-key";
-    const { openai } = await import("@workspace/integrations-openai-ai-server");
-    vi.spyOn(openai.chat.completions, "create" as any).mockRejectedValueOnce(Object.assign(new Error("429 Too Many Requests: rate limit reached"), { status: 429 }));
+    const { createWithFallback } = await import("@workspace/integrations-openai-ai-server");
+    vi.mocked(createWithFallback).mockRejectedValueOnce(Object.assign(new Error("429 Too Many Requests: rate limit reached"), { status: 429 }));
 
-    const reply = await chatNiasci([{ role: "user", content: "Explique o objetivo deste edital." }], undefined, { userId: "test-user" });
-
-    expect(reply).toContain("fallback");
+    await expect(
+      chatNiasci([{ role: "user", content: "Explique o objetivo deste edital." }], undefined, { userId: "test-user" }),
+    ).rejects.toThrow(/429|rate limit/i);
   });
 
   it("divide documentos longos em chunks sem truncar o conteúdo", () => {

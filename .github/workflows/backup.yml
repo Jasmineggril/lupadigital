@@ -26,9 +26,21 @@ jobs:
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
           sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
           PATH=/usr/lib/postgresql/17/bin:$PATH bash scripts/ops/backup.sh backups
-      - if: ${{ env.DATABASE_URL != '' && env.BACKUP_PASSPHRASE != '' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: backup-criptografado
-          path: backups/
-          retention-days: 7
+      # SEGURANÇA: nunca usar actions/upload-artifact em repositório público (qualquer usuário
+      # autenticado no GitHub consegue baixar artifacts, expondo o dump criptografado de `auth`).
+      # Envie apenas para bucket privado (S3/R2/GCS) configurado via secrets.
+      - name: Enviar backup para armazenamento privado (S3/R2)
+        if: ${{ env.DATABASE_URL != '' && env.BACKUP_PASSPHRASE != '' }}
+        env:
+          BACKUP_S3_URI: ${{ secrets.BACKUP_S3_URI }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_AWS_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL: ${{ secrets.BACKUP_S3_ENDPOINT_URL }}
+        run: |
+          if [ -z "$BACKUP_S3_URI" ]; then
+            echo "::warning::BACKUP_S3_URI não configurado. O dump foi validado localmente e descartado sem upload público." >> "$GITHUB_STEP_SUMMARY"
+            rm -rf backups
+            exit 0
+          fi
+          aws s3 cp backups/ "$BACKUP_S3_URI" --recursive --sse AES256
+          rm -rf backups

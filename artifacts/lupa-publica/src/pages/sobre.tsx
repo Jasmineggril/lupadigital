@@ -23,8 +23,8 @@ export default function Sobre() {
           sites. O LUPA ajuda a ler esses documentos em linguagem simples, mostrando de onde veio cada informação, e organiza o trabalho de quem quer participar.
         </p>
         <p>
-          O primeiro público é o corpo docente da UnDF, com editais da FAPDF. A análise de editais em <a href="/testar" className="font-semibold text-lens underline">Analisar um edital</a>{" "}
-          é aberta a qualquer pessoa.
+          O LUPA Digital nasceu no NIASci/UnDF, mas é aberto para <strong>todas as pessoas</strong> — estudantes, docentes, pesquisadores, servidores, quem presta concursos ou seleções e qualquer cidadão. O catálogo automatizado começa pela FAPDF, e a análise em{" "}
+          <a href="/testar" className="font-semibold text-lens underline">Analisar um edital</a> funciona com qualquer edital público.
         </p>
       </ContentSection>
 
@@ -43,8 +43,7 @@ export default function Sobre() {
 
       <ContentSection id="estado" title="Em que ponto estamos" tone="tint">
         <p>
-          O LUPA está em desenvolvimento. A análise de editais funciona em produção; catálogo, recomendações e “Quero participar” foram validados em testes e
-          ainda não passaram por um piloto com docentes. Integrações com Hermes e eLattes dependem de contratos que ainda não temos.
+          O LUPA está em desenvolvimento contínuo. A análise de editais funciona em produção; catálogo, recomendações e “Quero participar” seguem sendo expandidos para mais fontes e perfis. Integrações diretas com Hermes e eLattes ainda não estão ativas.
         </p>
       </ContentSection>
 

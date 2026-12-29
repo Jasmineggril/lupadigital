@@ -42,18 +42,18 @@ function useUnreadCount(enabled: boolean, location: string) {
   return count;
 }
 
-type NavItem = { href: string; label: string };
+type NavItem = { href: string; label: string; requiresAuth?: boolean };
 
 const TOOLS: NavItem[] = [
   { href: "/testar", label: "Analisar um edital (IA)" },
   { href: "/historico", label: "Meu histórico" },
   { href: "/aprender", label: "Aprender a ler um edital" },
   { href: "/glossario", label: "Glossário" },
-  { href: "/niasci/elattes", label: "e-Lattes (leitura guiada)" },
-  { href: "/niasci/artigos", label: "Artigos científicos" },
-  { href: "/niasci/projetos", label: "Projetos" },
-  { href: "/niasci/planetario", label: "Planetário" },
-  { href: "/niasci/assistente", label: "Assistente IA" },
+  { href: "/niasci/elattes", label: "e-Lattes (leitura guiada)", requiresAuth: true },
+  { href: "/niasci/artigos", label: "Artigos científicos", requiresAuth: true },
+  { href: "/niasci/projetos", label: "Projetos", requiresAuth: true },
+  { href: "/niasci/planetario", label: "Planetário", requiresAuth: true },
+  { href: "/niasci/assistente", label: "Assistente IA", requiresAuth: true },
 ];
 
 const focusRing = "rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-lens focus-visible:ring-offset-2";
@@ -86,7 +86,7 @@ function useDismiss(open: boolean, close: () => void, ref: React.RefObject<HTMLE
   }, [open, close, ref, trigger]);
 }
 
-function Dropdown({ label, items, location, onNavigate }: { label: string; items: NavItem[]; location: string; onNavigate?: () => void }) {
+function Dropdown({ label, items, location, isLoggedIn, onNavigate }: { label: string; items: NavItem[]; location: string; isLoggedIn: boolean; onNavigate?: () => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
@@ -105,7 +105,7 @@ function Dropdown({ label, items, location, onNavigate }: { label: string; items
         {label} <ChevronDown className={`h-4 w-4 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
       </button>
       {open && (
-        <ul className="absolute right-0 top-full z-50 mt-2 w-64 rounded-2xl border bg-white p-2 shadow-lg">
+        <ul className="absolute right-0 top-full z-50 mt-2 w-72 rounded-2xl border bg-white p-2 shadow-lg">
           {items.map((i) => (
             <li key={i.href}>
               <Link
@@ -115,9 +115,14 @@ function Dropdown({ label, items, location, onNavigate }: { label: string; items
                   setOpen(false);
                   onNavigate?.();
                 }}
-                className={`block rounded-xl px-3 py-2 text-sm ${focusRing} ${isActive(location, i.href) ? "bg-primary/5 font-semibold text-primary" : "text-slate-800 hover:bg-slate-50"}`}
+                className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-sm ${focusRing} ${isActive(location, i.href) ? "bg-primary/5 font-semibold text-primary" : "text-slate-800 hover:bg-slate-50"}`}
               >
-                {i.label}
+                <span>{i.label}</span>
+                {!isLoggedIn && i.requiresAuth && (
+                  <span className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[0.65rem] font-medium text-slate-600">
+                    pede conta
+                  </span>
+                )}
               </Link>
             </li>
           ))}
@@ -201,7 +206,7 @@ export function Navbar() {
               {i.label}
             </Link>
           ))}
-          <Dropdown label="Ferramentas" items={tools} location={location} />
+          <Dropdown label="Ferramentas" items={tools} location={location} isLoggedIn={Boolean(user)} />
           {user && (
             <Link
               href="/avisos"
@@ -293,8 +298,13 @@ export function Navbar() {
             <li className="pt-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Ferramentas</li>
             {tools.map((i) => (
               <li key={i.href}>
-                <Link href={i.href} className={`block rounded-xl px-3 py-2.5 text-sm text-slate-700 ${focusRing}`}>
-                  {i.label}
+                <Link href={i.href} className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm text-slate-700 ${focusRing}`}>
+                  <span>{i.label}</span>
+                  {!user && i.requiresAuth && (
+                    <span className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[0.65rem] font-medium text-slate-600">
+                      pede conta
+                    </span>
+                  )}
                 </Link>
               </li>
             ))}

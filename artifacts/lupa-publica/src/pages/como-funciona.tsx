@@ -67,7 +67,7 @@ export default function ComoFunciona() {
       </div>
 
       <section id="compatibilidade" className="scroll-mt-24 rounded-xl border border-hairline bg-white p-5 text-left sm:p-7">
-        <h2 className="font-display text-xl font-bold text-ink sm:text-2xl">Como calculamos a compatibilidade edital × docente</h2>
+        <h2 className="font-display text-xl font-bold text-ink sm:text-2xl">Como calculamos a compatibilidade edital × perfil</h2>
         <p className="mt-2 text-ink-2">
           A recomendação tem partes avaliadas separadamente. Uma nota alta de aderência nunca esconde um requisito eliminatório.
         </p>

@@ -36,10 +36,13 @@ export function isAllowedHost(url: string, allowedHosts: string[]): boolean {
 }
 
 const DOCUMENT_EXT = /\.(pdf|docx?|odt|xlsx?|ods|zip|rar)$/i;
+/** Portais CMS/Liferay (ex.: FAPDF) servem PDFs em /documents/.../arquivo.pdf/<uuid>. */
+const LIFERAY_DOCUMENT_EXT = /\.(pdf|docx?|odt|xlsx?|ods|zip|rar)\/[0-9a-f-]{8,}(?:\/.*)?$/i;
 
 export function isDocumentUrl(url: string): boolean {
   try {
-    return DOCUMENT_EXT.test(new URL(url).pathname);
+    const pathname = new URL(url).pathname;
+    return DOCUMENT_EXT.test(pathname) || LIFERAY_DOCUMENT_EXT.test(pathname);
   } catch {
     return false;
   }

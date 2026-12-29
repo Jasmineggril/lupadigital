@@ -207,9 +207,22 @@ export function createPinnedFetch(
         (res) => {
           const encoding = String(res.headers["content-encoding"] ?? "").toLowerCase();
           let stream: Readable = res;
-          if (encoding === "gzip" || encoding === "x-gzip") stream = res.pipe(zlib.createGunzip());
-          else if (encoding === "deflate") stream = res.pipe(zlib.createInflate());
-          else if (encoding === "br") stream = res.pipe(zlib.createBrotliDecompress());
+          if (encoding === "gzip" || encoding === "x-gzip") {
+            const gunzip = zlib.createGunzip();
+            res.on("error", (err) => gunzip.destroy(err));
+            stream = res.pipe(gunzip);
+          } else if (encoding === "deflate") {
+            const inflate = zlib.createInflate();
+            res.on("error", (err) => inflate.destroy(err));
+            stream = res.pipe(inflate);
+          } else if (encoding === "br") {
+            const brotli = zlib.createBrotliDecompress();
+            res.on("error", (err) => brotli.destroy(err));
+            stream = res.pipe(brotli);
+          }
+          stream.on("close", () => {
+            if (!req.destroyed) req.destroy();
+          });
           const outHeaders = new Headers();
           for (const [k, v] of Object.entries(res.headers)) {
             if (v === undefined || k === "content-encoding" || k === "content-length") continue;

@@ -3,6 +3,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 vi.mock("@workspace/integrations-openai-ai-server", () => ({
   openai: {},
   getOpenAIModel: () => "",
+  withUntrustedContentRule: (payload: Record<string, unknown>) => payload,
   createWithFallback: async () => {
     throw new Error("not used in this test");
   },

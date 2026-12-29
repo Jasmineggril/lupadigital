@@ -14,7 +14,7 @@ import { useAuth } from "@/lib/auth";
 import { PageHeader } from "@/components/lupa/ui";
 
 const INCLUDED = [
-  "Cadastro e perfil docente",
+  "Cadastro gratuito e perfil personalizado (estudante, docente, pesquisador, profissional ou outro)",
   "Catálogo de editais de fontes oficiais (começando pela FAPDF)",
   "Recomendações explicadas, com elegibilidade separada da aderência temática",
   "Editais salvos",

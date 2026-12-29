@@ -28,6 +28,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 
 import { Navbar } from "@/components/layout/navbar";
 import { Footer } from "@/components/layout/footer";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AuthProvider } from "@/lib/auth";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { SessionExpiredBanner } from "@/components/lupa/SessionExpiredBanner";
@@ -118,7 +119,8 @@ function Router() {
       <Navbar />
       <SessionExpiredBanner />
       <main id="conteudo" className="flex-1 flex flex-col">
-        <Suspense fallback={<div role="status" className="flex-1 grid place-items-center p-8 text-sm text-slate-700">Carregando…</div>}>
+        <ErrorBoundary>
+          <Suspense fallback={<div role="status" className="flex-1 grid place-items-center p-8 text-sm text-slate-700">Carregando…</div>}>
           <Switch>
             {/* ── Páginas públicas ──────────────────────────────────────── */}
             <Route path="/" component={Home} />
@@ -210,7 +212,8 @@ function Router() {
             {/* ── Fallback 404 ──────────────────────────────────────────── */}
             <Route component={NotFound} />
           </Switch>
-        </Suspense>
+          </Suspense>
+        </ErrorBoundary>
       </main>
       <Footer />
     </div>

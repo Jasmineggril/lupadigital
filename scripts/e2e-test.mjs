@@ -192,17 +192,21 @@ async function testValidation() {
   const res1 = await request("POST", "/api/edital/analyze", {});
   assert(res1.status === 400, `POST /api/edital/analyze with empty body → 400 (got ${res1.status})`);
 
+  // Rotas /api/niasci/* exigem autenticação (401 sem token; 400 se autenticado com payload inválido)
+  const expectedNiasciStatus = TEST_TOKEN ? 400 : 401;
+  const niasciHeaders = TEST_TOKEN ? { Authorization: `Bearer ${TEST_TOKEN}` } : {};
+
   // Invalid Lattes (too short)
-  const res2 = await request("POST", "/api/niasci/elattes/analyze", { text: "short" });
-  assert(res2.status === 400, `POST /api/niasci/elattes/analyze with short text → 400 (got ${res2.status})`);
+  const res2 = await request("POST", "/api/niasci/elattes/analyze", { text: "short" }, niasciHeaders);
+  assert(res2.status === expectedNiasciStatus, `POST /api/niasci/elattes/analyze → ${expectedNiasciStatus} (got ${res2.status})`);
 
   // Invalid planetário
-  const res3 = await request("POST", "/api/niasci/planetario/generate", {});
-  assert(res3.status === 400, `POST /api/niasci/planetario/generate with empty body → 400 (got ${res3.status})`);
+  const res3 = await request("POST", "/api/niasci/planetario/generate", {}, niasciHeaders);
+  assert(res3.status === expectedNiasciStatus, `POST /api/niasci/planetario/generate → ${expectedNiasciStatus} (got ${res3.status})`);
 
   // Invalid chat
-  const res4 = await request("POST", "/api/niasci/chat", {});
-  assert(res4.status === 400, `POST /api/niasci/chat with empty body → 400 (got ${res4.status})`);
+  const res4 = await request("POST", "/api/niasci/chat", {}, niasciHeaders);
+  assert(res4.status === expectedNiasciStatus, `POST /api/niasci/chat → ${expectedNiasciStatus} (got ${res4.status})`);
 }
 
 async function testCORS() {

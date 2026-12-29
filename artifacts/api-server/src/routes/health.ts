@@ -55,19 +55,15 @@ router.get("/readyz", async (req: Request, res: Response) => {
     const ok = !result.error;
     const duration = Math.round(performance.now() - start);
 
-    req.log?.info(
-      {
-        requestId,
-        code: ok ? "DB_OK" : "DB_ERROR",
-        duration,
-        database: { ok },
-      },
-      "Readiness check passed",
-    );
+    if (ok) {
+      req.log?.info({ requestId, code: "DB_OK", duration, database: { ok } }, "Readiness check passed");
+    } else {
+      req.log?.warn({ requestId, code: "DB_ERROR", duration, database: { ok, error: result.error?.message } }, "Readiness check degraded");
+    }
 
-    res.json({
+    res.status(ok ? 200 : 503).json({
       status: ok ? "ok" : "degraded",
-      database: { ok, detail: result.error?.message ?? null },
+      database: { ok, detail: ok ? null : "Banco de dados indisponível" },
       requestId,
       duration,
     });

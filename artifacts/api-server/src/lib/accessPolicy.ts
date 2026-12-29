@@ -40,8 +40,10 @@ export function isOriginAllowed({ origin, requestHost, allowlist, nodeEnv }: Ori
   if (requestHost) {
     try {
       const o = new URL(origin);
-      const host = requestHost.split(",")[0].trim().toLowerCase();
-      if (o.host.toLowerCase() === host && (o.protocol === "https:" || o.protocol === "http:")) return true;
+      const parts = requestHost.split(",").map((p) => p.trim()).filter(Boolean);
+      const host = (parts[parts.length - 1] ?? "").toLowerCase();
+      const allowedProtocol = nodeEnv === "production" ? o.protocol === "https:" : o.protocol === "https:" || o.protocol === "http:";
+      if (host && o.host.toLowerCase() === host && allowedProtocol) return true;
     } catch {
       return false;
     }
@@ -50,9 +52,16 @@ export function isOriginAllowed({ origin, requestHost, allowlist, nodeEnv }: Ori
 }
 
 export function getRequestHost(req: Request): string | undefined {
-  const forwarded = req.headers["x-forwarded-host"];
-  const value = Array.isArray(forwarded) ? forwarded[0] : forwarded;
-  return value || req.headers.host;
+  const trustProxy = Number(req.app?.get?.("trust proxy") ?? 0);
+  if (trustProxy > 0) {
+    const forwarded = req.headers["x-forwarded-host"];
+    const raw = Array.isArray(forwarded) ? forwarded[forwarded.length - 1] : forwarded;
+    if (raw) {
+      const parts = raw.split(",").map((p) => p.trim()).filter(Boolean);
+      if (parts.length) return parts[parts.length - 1];
+    }
+  }
+  return req.headers.host;
 }
 
 function userIdOf(req: Request): string | null {

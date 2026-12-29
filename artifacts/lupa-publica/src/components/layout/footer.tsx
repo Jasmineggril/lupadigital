@@ -11,7 +11,7 @@ export function Footer() {
       <div className="container mx-auto grid max-w-[75rem] gap-8 px-4 sm:px-6 md:grid-cols-2 lg:grid-cols-5 lg:px-8">
         <div className="space-y-4">
           <div className="flex items-center gap-2.5">
-            <img src="/logo.png" alt="" width={40} height={40} className="h-10 w-10 rounded-md bg-white object-contain p-0.5" />
+            <img src="/logo.png" alt="" width={40} height={40} className="h-10 w-10 shrink-0 rounded-md bg-white object-contain p-0.5" />
             <span className="flex flex-col leading-none">
               <span className="font-display text-[1rem] font-bold tracking-tight text-white">LUPA Digital</span>
               <span className="mt-1 text-[0.75rem] font-medium text-slate-200">Simplificando editais e documentos públicos</span>

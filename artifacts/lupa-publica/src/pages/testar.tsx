@@ -3700,9 +3700,9 @@ export default function TestarIA() {
                 Interpretação de editais
               </div>
               <div>
-                <h2 className="text-2xl font-extrabold tracking-tight text-slate-900">
+                <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
                   Transforme editais em respostas claras
-                </h2>
+                </h1>
                 <p className="text-sm text-muted-foreground mt-1 max-w-2xl">
                   Envie um edital, receba uma interpretação clara e organizada e siga para histórico, chat e exportação sem perder o sentido original do documento.
                 </p>

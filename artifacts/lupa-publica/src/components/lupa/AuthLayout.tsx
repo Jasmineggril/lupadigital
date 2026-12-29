@@ -11,8 +11,8 @@ import type { ReactNode } from "react";
 import { Check } from "lucide-react";
 
 const POINTS = [
-  "Editais da FAPDF reunidos num só lugar, com prazo e valor quando o texto oficial informa.",
-  "Recomendações que explicam por que cada edital combina — e o que impede você de participar.",
+  "Editais oficiais reunidos num só lugar (começando pela FAPDF) — e análise com IA para qualquer edital que você enviar.",
+  "Recomendações que explicam por que cada edital combina com o seu perfil — e o que impede você de participar.",
   "Cada informação com o trecho do documento oficial e o link para conferir.",
 ];
 
@@ -29,8 +29,8 @@ export function AuthLayout({ eyebrow, title, description, children, footer }: { 
         </div>
       </div>
       <aside className="hidden flex-col justify-center bg-ink px-10 py-16 text-white lg:flex xl:px-14" aria-label="O que a conta permite">
-        <p className="font-mono text-xs uppercase tracking-[0.08em] text-slate-300">Conta docente · gratuita</p>
-        <p className="font-display mt-4 text-[1.75rem] font-bold leading-tight text-white">Menos tempo procurando edital. Mais tempo escrevendo a proposta.</p>
+        <p className="font-mono text-xs uppercase tracking-[0.08em] text-slate-300">Conta gratuita · aberta a todos</p>
+        <p className="font-display mt-4 text-[1.75rem] font-bold leading-tight text-white">Menos tempo decifrando edital. Mais clareza para participar.</p>
         <ul className="mt-8 space-y-4">
           {POINTS.map((p) => (
             <li key={p} className="flex gap-3 text-[0.9375rem] leading-relaxed text-slate-200">

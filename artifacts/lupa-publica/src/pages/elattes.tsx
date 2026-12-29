@@ -657,12 +657,12 @@ function AddToProfile({ areas, competencias }: { areas: string[]; competencias: 
   if (!user)
     return (
       <p className="mb-4 rounded-lg border border-hairline bg-white px-3 py-2 text-sm text-ink-2">
-        <Link href="/login?next=/niasci/elattes" className="font-semibold text-lens underline">Entre</Link> para levar estas áreas e competências para o seu perfil docente e receber recomendações de editais.
+        <Link href="/login?next=/niasci/elattes" className="font-semibold text-lens underline">Entre</Link> para levar estas áreas e competências para o seu perfil e receber recomendações de editais.
       </p>
     );
   const add = async () => {
     if (busy) return;
-    if (!window.confirm(`Adicionar ${areas.length} área(s) e ${competencias.length} competência(s) ao seu perfil docente? Você pode revisar tudo em Meu perfil.`)) return;
+    if (!window.confirm(`Adicionar ${areas.length} área(s) e ${competencias.length} competência(s) ao seu perfil? Você pode revisar tudo em Meu perfil.`)) return;
     setBusy(true);
     try {
       const { profile } = await apiFetch<{ profile: TeacherProfile }>("/profile");
@@ -679,12 +679,12 @@ function AddToProfile({ areas, competencias }: { areas: string[]; competencias: 
   return (
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-hairline bg-white px-4 py-3">
       <p className="text-sm text-ink-2">
-        {done ? "Adicionado ao seu perfil docente." : `Usar ${areas.length} área(s) e ${competencias.length} competência(s) deste currículo nas suas recomendações de editais?`}
+        {done ? "Adicionado ao seu perfil." : `Usar ${areas.length} área(s) e ${competencias.length} competência(s) deste currículo nas suas recomendações de editais?`}
       </p>
       {done ? (
         <Link href="/perfil" className="text-sm font-semibold text-lens underline">Revisar em Meu perfil</Link>
       ) : (
-        <Button size="sm" onClick={add} disabled={busy} aria-busy={busy}>{busy ? "Adicionando…" : "Adicionar ao meu perfil docente"}</Button>
+        <Button size="sm" onClick={add} disabled={busy} aria-busy={busy}>{busy ? "Adicionando…" : "Adicionar ao meu perfil"}</Button>
       )}
     </div>
   );

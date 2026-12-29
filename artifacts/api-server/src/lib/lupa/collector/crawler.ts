@@ -40,6 +40,28 @@ export type PageFetcher = (url: string) => Promise<FetchedPage>;
 
 export const USER_AGENT = "LUPA-Digital-Coletor/1.0 (+https://github.com/Jasmineggril/lupadigital; NIASci/UnDF)";
 
+function decodeHtmlBytes(bytes: Uint8Array, contentType: string): string {
+  const headerMatch = contentType.match(/charset=([^\s;]+)/i);
+  const tryDecode = (label: string): string | null => {
+    try {
+      return new TextDecoder(label).decode(bytes);
+    } catch {
+      return null;
+    }
+  };
+  if (headerMatch?.[1]) {
+    const decoded = tryDecode(headerMatch[1].replace(/^["']|["']$/g, ""));
+    if (decoded !== null) return decoded;
+  }
+  const probe = new TextDecoder("latin1").decode(bytes.subarray(0, 2048));
+  const metaMatch = probe.match(/<meta[^>]+charset=["']?\s*([a-z0-9_-]+)/i);
+  if (metaMatch?.[1]) {
+    const decoded = tryDecode(metaMatch[1]);
+    if (decoded !== null) return decoded;
+  }
+  return new TextDecoder("utf-8").decode(bytes);
+}
+
 export function createSafeFetcher(allowedHosts: string[]): PageFetcher {
   return async (url) => {
     if (!isAllowedHost(url, allowedHosts)) throw new UnsafeUrlError(`Host fora da fonte: ${url}`);
@@ -48,7 +70,7 @@ export function createSafeFetcher(allowedHosts: string[]): PageFetcher {
       timeoutMs: 20_000,
     });
     if (!isAllowedHost(res.finalUrl, allowedHosts)) throw new UnsafeUrlError(`Redirecionou para fora da fonte: ${res.finalUrl}`);
-    return { url: res.finalUrl, status: res.status, contentType: res.contentType, body: new TextDecoder().decode(res.body) };
+    return { url: res.finalUrl, status: res.status, contentType: res.contentType, body: decodeHtmlBytes(res.body, res.contentType) };
   };
 }
 
@@ -199,6 +221,32 @@ export async function persistCrawl(store: LupaStore, source: OpportunitySource, 
   for (const page of crawl.opportunityPages) {
     const number = findEditalNumbers(page.title)[0];
     if (!byNumber.has(number)) byNumber.set(number, page);
+  }
+
+  // Portais agregadores/acordeão (ex.: Liferay da FAPDF) listam PDFs de vários editais
+  // diretamente em uma página de categoria, sem página HTML dedicada por edital.
+  // Quando houver um documento oficial ("edital") com número ainda não coberto por página
+  // dedicada, sintetiza a oportunidade e agrupa anexos/retificações que citam o mesmo número.
+  for (const loose of crawl.looseDocuments) {
+    if (classifyDocument({ url: loose.url, text: loose.text }) !== "edital") continue;
+    const numbers = findEditalNumbers(`${loose.text} ${decodeURIComponent(loose.url)}`);
+    if (numbers.length !== 1) continue;
+    const number = numbers[0];
+    if (byNumber.has(number)) continue;
+    const relatedLinks = crawl.looseDocuments
+      .filter((other) => {
+        if (other.url === loose.url) return true;
+        const otherNums = findEditalNumbers(`${other.text} ${decodeURIComponent(other.url)}`);
+        return otherNums.includes(number);
+      })
+      .map((d) => ({ url: d.url, text: d.text }));
+    const cleanTitle = loose.text.trim() || `Edital nº ${number}`;
+    byNumber.set(number, {
+      url: loose.url,
+      title: cleanTitle,
+      text: cleanTitle,
+      links: relatedLinks,
+    });
   }
 
   for (const [number, page] of byNumber) {

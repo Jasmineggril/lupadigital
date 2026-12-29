@@ -117,11 +117,15 @@ const anonOcrLimiter = createAnonHourlyLimiter(
   anonLimits.ocrPerHour,
   "Você atingiu o limite de leitura de PDFs sem login. Entre ou crie uma conta gratuita para continuar.",
 );
-/** Links de compartilhamento: grava no banco, então também tem limite por hora */
-const shareLimiter = createAnonHourlyLimiter(
-  30,
-  "Limite de links compartilhados atingido. Entre na sua conta para continuar.",
-);
+/** Links de compartilhamento: grava no banco, então tem limite real por usuário/IP por hora */
+const shareLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 30,
+  keyGenerator: aiRateKey,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Limite de links compartilhados atingido. Tente novamente em uma hora." },
+});
 
 /** Limite rigoroso para rota de diagnóstico de IA (5 req/min por IP) */
 const diagLimiter = rateLimit({
@@ -130,6 +134,15 @@ const diagLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: "Limite de diagnóstico atingido." },
+});
+
+/** Limite dedicado para gatilhos de coleta agendada e integrações (20 req/min por IP) */
+const cronLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Limite de acionamento de coleta atingido. Aguarde um minuto." },
 });
 
 // ── Middlewares globais (aplicados a todas as rotas) ─────────────────────────
@@ -213,6 +226,8 @@ app.use("/api/edital/analyze", anonAiLimiter, aiLimiter, onlyPost(aiCost));
 // Documentos longos: cada "avançar" lê várias partes com IA → mesma cota compartilhada de IA
 app.use(/^\/api\/edital\/jobs\/[^/]+\/advance$/, aiLimiter, onlyPost(aiCost));
 app.use("/api/cron/analysis-jobs", diagLimiter);
+app.use("/api/cron/collect", cronLimiter);
+app.use("/api/integrations/hermes/collect", cronLimiter);
 app.use("/api/edital/simplify", anonAiLimiter, aiLimiter, onlyPost(aiCost));
 app.use("/api/edital/extract-url", anonOcrLimiter, aiLimiter, onlyPost(ocrCost));
 app.use("/api/niasci", anonAiLimiter, aiLimiter, onlyPost(aiCost)); // todas as sub-rotas do NIASci usam IA
@@ -240,12 +255,22 @@ if (process.env.SENTRY_DSN) {
 app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
   logger.error({ err }, "Unhandled error");
 
-  const anyErr = err as { status?: unknown; statusCode?: unknown; code?: string; userSafe?: boolean };
+  const anyErr = err as { status?: unknown; statusCode?: unknown; code?: string; type?: string; userSafe?: boolean };
 
   // Erros marcados como seguros para exibição ao usuário.
   if (anyErr.userSafe === true) {
     const status = Number(anyErr.status) || Number(anyErr.statusCode) || 500;
     res.status(status).json({ error: err.message });
+    return;
+  }
+
+  // Erros de parsing / tamanho de corpo do express.json (body-parser).
+  if (anyErr.type === "entity.too.large" || Number(anyErr.status) === 413) {
+    res.status(413).json({ error: "Envio muito grande. O limite por requisição é de 10 MB." });
+    return;
+  }
+  if (anyErr.type === "entity.parse.failed" || (err instanceof SyntaxError && Number(anyErr.status) === 400)) {
+    res.status(400).json({ error: "JSON inválido no corpo da requisição." });
     return;
   }
 

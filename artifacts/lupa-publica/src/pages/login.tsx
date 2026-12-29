@@ -51,7 +51,7 @@ export default function Login() {
 
   if (showResend) {
     return (
-      <AuthLayout eyebrow="Conta docente" title="Confirme seu e-mail para entrar">
+      <AuthLayout eyebrow="Conta gratuita" title="Confirme seu e-mail para entrar">
         <VerifyEmailNotice email={email} />
       </AuthLayout>
     );
@@ -59,14 +59,14 @@ export default function Login() {
 
   return (
     <AuthLayout
-      eyebrow="Conta docente"
+      eyebrow="Conta gratuita"
       title="Entrar na LUPA"
-      description="Acesse suas recomendações de editais, os editais salvos e o seu perfil."
+      description="Acesse suas recomendações de editais, análises salvas, participações e o seu perfil."
       footer={
         <>
           Ainda não tem conta?{" "}
           <Link href="/cadastro" className="font-semibold text-lens underline-offset-2 hover:underline">
-            Criar conta docente
+            Criar conta gratuita
           </Link>
         </>
       }

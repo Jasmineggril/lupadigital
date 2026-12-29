@@ -133,8 +133,8 @@ export default function OportunidadeDetalhe() {
                         </>
                       ) : key === "datas" ? (
                         <ul className="space-y-2">
-                          {f.datas!.map((d) => (
-                            <li key={d.evidence}>
+                          {f.datas!.map((d, idx) => (
+                            <li key={`${d.iso ?? "d"}-${d.label}-${idx}`}>
                               <span className="font-mono font-medium tabular">{d.iso ? formatDate(d.iso) : "data"}</span> <span className="text-slate-600">· {d.label}</span>
                               <Evidence text={d.evidence} url={d.source_url} />
                             </li>
@@ -142,8 +142,8 @@ export default function OportunidadeDetalhe() {
                         </ul>
                       ) : (
                         <ul className="list-disc space-y-1 pl-5">
-                          {(value as Array<{ value: string; evidence: string; source_url: string }>).map((v) => (
-                            <li key={v.evidence}>{v.value}</li>
+                          {(value as Array<{ value: string; evidence: string; source_url: string }>).map((v, idx) => (
+                            <li key={`${v.evidence}-${idx}`}>{v.value}</li>
                           ))}
                         </ul>
                       )}

@@ -158,8 +158,8 @@ export default function Cadastro() {
   return (
     <AuthLayout
       eyebrow="Passo 1 de 2 · dados de acesso"
-      title="Criar conta docente"
-      description="No passo 2 você conta suas áreas e temas de pesquisa. Não é preciso enviar currículo agora."
+      title="Criar conta gratuita"
+      description="Aberta para estudantes, docentes, pesquisadores, profissionais e qualquer pessoa interessada em editais. No passo 2 você escolhe seus objetivos e áreas."
       footer={
         <>
           Já tem conta?{" "}
@@ -188,8 +188,8 @@ export default function Cadastro() {
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           error={show("email")}
-          placeholder="nome@undf.edu.br…"
-          hint="Use de preferência o e-mail institucional."
+          placeholder="voce@exemplo.com"
+          hint="Pode ser seu e-mail pessoal ou institucional."
         />
         <div className="space-y-2">
           <PasswordField label="Senha" name="new-password" autoComplete="new-password" required value={password} onChange={(e) => setPassword(e.target.value)} error={show("password")} />

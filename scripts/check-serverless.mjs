@@ -10,7 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import http from "node:http";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 
 /** PDF mínimo de uma página (texto fictício), para testar o worker empacotado. */
@@ -35,7 +35,7 @@ function tinyPdf(text) {
   return new Uint8Array(Buffer.from(out, "latin1"));
 }
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lupa-serverless-"));
 fs.mkdirSync(path.join(dir, "api"));
 for (const f of ["index.js", "package.json", "_pdf-worker.mjs"]) fs.copyFileSync(path.join(root, "api", f), path.join(dir, "api", f));

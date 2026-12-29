@@ -51,19 +51,22 @@ export function findEditalNumbers(text: string): string[] {
 export function parseHtml(url: string, html: string): ParsedPage {
   const $ = cheerio.load(html);
   $("script, style, noscript, iframe, svg").remove();
-  const links: PageLink[] = [];
-  $("a[href]").each((_, el) => {
-    const href = $(el).attr("href") ?? "";
-    const abs = normalizeUrl(href, url);
-    if (!abs) return;
-    const text = $(el).text().replace(/\s+/g, " ").trim() || ($(el).attr("title") ?? "").trim();
-    links.push({ url: abs, text });
-  });
-  // Conteúdo principal, sem menus/rodapé, para não confundir a classificação
+  // Remove menus, cabeçalhos, rodapés e barras laterais ANTES de coletar links
+  // para não inundar a fila BFS com páginas institucionais do portal.
   $("nav, header, footer, aside, [role='navigation'], .menu, #menu, .breadcrumb, .sidebar").remove();
   const main = $("main, article, [role='main'], .entry-content, .content, #content").first();
   const scope = main.length ? main : $("body");
-  const title = ($("h1").first().text() || $("title").text() || "").replace(/\s+/g, " ").trim();
+  const links: PageLink[] = [];
+  const seenLinks = new Set<string>();
+  scope.find("a[href]").each((_, el) => {
+    const href = $(el).attr("href") ?? "";
+    const abs = normalizeUrl(href, url);
+    if (!abs || seenLinks.has(abs)) return;
+    seenLinks.add(abs);
+    const text = $(el).text().replace(/\s+/g, " ").trim() || ($(el).attr("title") ?? "").trim();
+    links.push({ url: abs, text });
+  });
+  const title = (scope.find("h1").first().text() || $("h1").first().text() || $("title").text() || "").replace(/\s+/g, " ").trim();
   const text = scope
     .find("p, li, td, th, h1, h2, h3, h4, dd, dt, div")
     .toArray()

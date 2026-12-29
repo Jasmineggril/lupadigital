@@ -111,7 +111,10 @@ export function getVisionClient(): VisionClient {
 }
 
 /** Converte mensagens OpenAI → payload nativo Gemini e devolve resposta no formato OpenAI. */
-export async function geminiCreate(params: Record<string, unknown>): Promise<unknown> {
+export async function geminiCreate(
+  params: Record<string, unknown>,
+  requestOptions?: { signal?: AbortSignal | null; timeout?: number },
+): Promise<unknown> {
   const baseUrl =
     process.env.AI_INTEGRATIONS_GEMINI_BASE_URL ||
     "https://generativelanguage.googleapis.com/v1beta";
@@ -144,14 +147,19 @@ export async function geminiCreate(params: Record<string, unknown>): Promise<unk
     return [{ text: JSON.stringify(content) }];
   };
 
+  const generationConfig: Record<string, unknown> = {
+    maxOutputTokens: (params.max_tokens as number | undefined) ?? 4096,
+  };
+  if (typeof params.temperature === "number" && Number.isFinite(params.temperature)) {
+    generationConfig.temperature = params.temperature;
+  }
+
   const body: Record<string, unknown> = {
     contents: turns.map((m) => ({
       role: m.role === "assistant" ? "model" : "user",
       parts: toGeminiParts(m.content),
     })),
-    generationConfig: {
-      maxOutputTokens: (params.max_tokens as number | undefined) ?? 4096,
-    },
+    generationConfig,
   };
 
   if (systemMsg) {
@@ -160,17 +168,22 @@ export async function geminiCreate(params: Record<string, unknown>): Promise<unk
 
   const rf = params.response_format as { type?: string } | undefined;
   if (rf?.type === "json_object") {
-    (body.generationConfig as Record<string, unknown>).responseMimeType = "application/json";
+    generationConfig.responseMimeType = "application/json";
   }
 
   const model = "gemini-2.5-flash";
   const url = `${baseUrl}/models/${model}:generateContent`;
 
+  const timeoutSignal = AbortSignal.timeout(requestOptions?.timeout ?? 120_000);
+  const signal = requestOptions?.signal
+    ? AbortSignal.any([requestOptions.signal, timeoutSignal])
+    : timeoutSignal;
+
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(120_000),
+    signal,
   });
 
   if (!res.ok) {
@@ -191,9 +204,11 @@ export async function geminiCreate(params: Record<string, unknown>): Promise<unk
     throw new Error(`Gemini finish_reason=${finishReason}: A resposta foi truncada ou bloqueada.`);
   }
 
+  // Gemini 2.5 pode emitir blocos de raciocínio (thought: true) antes da resposta final.
   const parts = (firstCandidate?.content as Record<string, unknown> | undefined)
-    ?.parts as Array<{ text?: string }> | undefined;
-  const text = parts?.[0]?.text ?? "";
+    ?.parts as Array<{ text?: string; thought?: boolean }> | undefined;
+  const answerParts = parts?.filter((p) => !p.thought && typeof p.text === "string").map((p) => p.text as string) ?? [];
+  const text = (answerParts.length > 0 ? answerParts.join("") : parts?.[0]?.text ?? "").trim();
 
   if (!text) {
     throw new Error("GEMINI_EMPTY: O modelo retornou uma resposta vazia. O conteúdo pode ter sido bloqueado.");
@@ -274,9 +289,17 @@ export const openai = new Proxy({} as OpenAI, {
   },
 });
 
-function isRetryableProviderError(message: string): boolean {
+export function isRetryableProviderError(message: string): boolean {
   const m = message.toLowerCase();
   return (
+    m.includes("429") ||
+    m.includes("413") ||
+    m.includes("rate limit") ||
+    m.includes("rate_limit") ||
+    m.includes("too many requests") ||
+    m.includes("tokens per minute") ||
+    m.includes("tpm") ||
+    m.includes("resource_exhausted") ||
     m.includes("500") ||
     m.includes("502") ||
     m.includes("503") ||
@@ -328,8 +351,13 @@ export async function createWithFallback(
       throw primaryError;
     }
 
-    const fallbackProvider = getFallbackProvider();
-    if (!fallbackProvider) {
+    const fallbackProviders = getFallbackProviders();
+    if (fallbackProviders.length === 0) {
+      // Preserva o erro original de 429/rate-limit (status + Retry-After) para o backoff em aiService.ts
+      const lowerMsg = msg.toLowerCase();
+      if (lowerMsg.includes("429") || lowerMsg.includes("rate limit") || lowerMsg.includes("rate_limit") || lowerMsg.includes("too many requests") || lowerMsg.includes("tpm")) {
+        throw primaryError;
+      }
       const providerName = getProviderName();
       const providerErrors: Record<string, string> = {
         groq: "Provedor primário (Groq) falhou e nenhum fallback está disponível. Verifique as chaves de API dos provedores alternativos.",
@@ -339,18 +367,28 @@ export async function createWithFallback(
       throw new Error(providerErrors[providerName] ?? "Todos os provedores de IA estão indisponíveis. Nenhum fallback configurado.");
     }
 
-    try {
-      const fallbackResult = await fallbackProvider.client.chat.completions.create(payload as any, requestOptions as any);
-      return {
-        result: fallbackResult,
-        provider: fallbackProvider.name,
-        model: fallbackProvider.model,
-        fallbackAttempted: true,
-        fallbackSucceeded: true,
-      };
-    } catch {
-      throw primaryError;
+    for (const fallbackProvider of fallbackProviders) {
+      try {
+        // Sempre substitui payload.model pelo modelo compatível com o provedor reserva
+        const fallbackPayload = { ...payload, model: fallbackProvider.model };
+        const fallbackResult = await fallbackProvider.client.chat.completions.create(
+          fallbackPayload as any,
+          requestOptions as any,
+        );
+        return {
+          result: fallbackResult,
+          provider: fallbackProvider.name,
+          model: fallbackProvider.model,
+          fallbackAttempted: true,
+          fallbackSucceeded: true,
+        };
+      } catch (fallbackErr) {
+        const fbMsg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
+        console.warn(`[ai-fallback] ${fallbackProvider.name} (${fallbackProvider.model}) falhou: ${fbMsg.slice(0, 200)}`);
+      }
     }
+
+    throw primaryError;
   }
 }
 
@@ -367,35 +405,40 @@ interface FallbackProvider {
   client: OpenAI;
 }
 
-function getFallbackProvider(): FallbackProvider | null {
+export function getFallbackProviders(): FallbackProvider[] {
   const current = getProviderName();
   const skipGemini = process.env.AI_SKIP_GEMINI_FALLBACK === "true";
   const skipOpenai = process.env.AI_SKIP_OPENAI_FALLBACK === "true";
+  const providers: FallbackProvider[] = [];
 
-  if (current === "groq") {
-    if (!skipGemini && getGeminiApiKey()) {
-      return {
+  const maybeAddGemini = () => {
+    if (!skipGemini && (process.env.AI_INTEGRATIONS_GEMINI_BASE_URL || getGeminiApiKey())) {
+      providers.push({
         name: "gemini",
         model: "gemini-2.5-flash",
         client: { chat: { completions: { create: geminiCreate } } } as unknown as OpenAI,
-      };
+      });
     }
-    if (!skipOpenai && getOpenAIKey()) {
-      return {
+  };
+
+  const maybeAddOpenAI = () => {
+    const key = getOpenAIKey();
+    if (!skipOpenai && key) {
+      providers.push({
         name: "openai",
         model: "gpt-5.4-mini",
         client: new OpenAI({
-          apiKey: getOpenAIKey() as string,
+          apiKey: key,
           timeout: 120_000,
           ...(getOpenAIBaseURL() ? { baseURL: getOpenAIBaseURL() } : {}),
         }),
-      };
+      });
     }
-  }
+  };
 
-  if (current === "gemini") {
+  const maybeAddGroq = () => {
     if (process.env.GROQ_API_KEY) {
-      return {
+      providers.push({
         name: "groq",
         model: "openai/gpt-oss-120b",
         client: new OpenAI({
@@ -403,9 +446,20 @@ function getFallbackProvider(): FallbackProvider | null {
           baseURL: "https://api.groq.com/openai/v1",
           timeout: 120_000,
         }),
-      };
+      });
     }
+  };
+
+  if (current === "groq") {
+    maybeAddGemini();
+    maybeAddOpenAI();
+  } else if (current === "gemini") {
+    maybeAddOpenAI();
+    maybeAddGroq();
+  } else if (current === "openai") {
+    maybeAddGemini();
+    maybeAddGroq();
   }
 
-  return null;
+  return providers;
 }

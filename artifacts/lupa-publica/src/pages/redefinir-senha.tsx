@@ -95,7 +95,7 @@ export default function RedefinirSenha() {
   }
 
   return (
-    <AuthLayout eyebrow="Conta docente" title="Criar nova senha" description="Escolha uma senha com 8 caracteres ou mais, com letras e números.">
+    <AuthLayout eyebrow="Conta gratuita" title="Criar nova senha" description="Escolha uma senha com 8 caracteres ou mais, com letras e números.">
       {body}
     </AuthLayout>
   );

@@ -142,7 +142,7 @@ await step("rota protegida → login → volta à página pedida", async () => {
 // ── Perfil ───────────────────────────────────────────────────────────────────
 await step("perfil: preencher, salvar, ver origem e versão", async () => {
   await page.getByLabel("Instituição").fill("UnDF");
-  await page.getByLabel("Escola / unidade").fill("Escola de Tecnologia");
+  await page.getByLabel("Escola, curso ou unidade").fill("Escola de Tecnologia");
   await page.getByLabel("Titulação (autodeclarada)").selectOption("mestrado");
   await page.getByLabel("Vínculo institucional (autodeclarado)").selectOption("efetivo");
   for (const [label, terms] of [

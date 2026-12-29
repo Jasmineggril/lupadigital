@@ -15,8 +15,14 @@ function getRequestId(req: Request): string {
  * GET /healthz — Liveness probe (always 200 if server is running).
  */
 router.get("/healthz", (_req: Request, res: Response) => {
+  // Versão publicada pelo deploy da VPS (scripts/ops/deploy-vps.sh). Ausente em
+  // outros ambientes (Vercel, testes) — o GitHub Actions usa este campo para
+  // confirmar que o código novo é que está no ar.
+  const version = process.env.LUPA_GIT_SHA?.trim();
+
   res.json({
     status: "ok",
+    ...(version ? { version } : {}),
     timestamp: new Date().toISOString(),
     uptime: Math.round(process.uptime()),
     memory: {
@@ -37,16 +43,27 @@ router.get("/readyz", async (req: Request, res: Response) => {
   try {
     const supabase = getSupabaseAdmin();
     const result = await Promise.race([
-      supabase.from("edital_analyses").select("id", { head: true, count: "exact" }).limit(1),
+      supabase
+        .from("edital_analyses")
+        .select("id", { head: true, count: "exact" })
+        .limit(1),
       new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error("timeout")), HEALTHZ_TIMEOUT_MS)
+        setTimeout(() => reject(new Error("timeout")), HEALTHZ_TIMEOUT_MS),
       ),
     ]);
 
     const ok = !result.error;
     const duration = Math.round(performance.now() - start);
 
-    req.log?.info({ requestId, code: ok ? "DB_OK" : "DB_ERROR", duration, database: { ok } }, "Readiness check passed");
+    req.log?.info(
+      {
+        requestId,
+        code: ok ? "DB_OK" : "DB_ERROR",
+        duration,
+        database: { ok },
+      },
+      "Readiness check passed",
+    );
 
     res.json({
       status: ok ? "ok" : "degraded",
@@ -58,10 +75,15 @@ router.get("/readyz", async (req: Request, res: Response) => {
     const message = error instanceof Error ? error.message : String(error);
     const isTimeout = message.includes("timeout");
     const code = isTimeout ? "ERR_DB_TIMEOUT" : "ERR_DB_AUTH";
-    const detail = isTimeout ? "Tempo limite ou host inacessível" : "Credenciais inválidas";
+    const detail = isTimeout
+      ? "Tempo limite ou host inacessível"
+      : "Credenciais inválidas";
     const duration = Math.round(performance.now() - start);
 
-    req.log?.warn({ requestId, code, duration, database: { ok: false } }, "Readiness check failed");
+    req.log?.warn(
+      { requestId, code, duration, database: { ok: false } },
+      "Readiness check failed",
+    );
 
     res.status(503).json({
       status: "error",
@@ -77,21 +99,30 @@ router.get("/readyz", async (req: Request, res: Response) => {
  */
 router.get("/readyz/deep", async (req: Request, res: Response) => {
   const requestId = getRequestId(req);
-  const checks: Record<string, { ok: boolean; detail?: string; durationMs: number }> = {};
+  const checks: Record<
+    string,
+    { ok: boolean; detail?: string; durationMs: number }
+  > = {};
 
   // DB check
   const dbStart = performance.now();
   try {
     const supabase = getSupabaseAdmin();
     const result = await Promise.race([
-      supabase.from("edital_analyses").select("id", { head: true, count: "exact" }).limit(1),
+      supabase
+        .from("edital_analyses")
+        .select("id", { head: true, count: "exact" })
+        .limit(1),
       new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error("timeout")), HEALTHZ_TIMEOUT_MS)
+        setTimeout(() => reject(new Error("timeout")), HEALTHZ_TIMEOUT_MS),
       ),
     ]);
     if (result.error) {
       // Detalhe completo só no log; a resposta pública não expõe mensagens do banco
-      req.log?.warn({ requestId, error: result.error.message }, "Deep readiness: database check failed");
+      req.log?.warn(
+        { requestId, error: result.error.message },
+        "Deep readiness: database check failed",
+      );
     }
     checks.database = {
       ok: !result.error,
@@ -100,10 +131,14 @@ router.get("/readyz/deep", async (req: Request, res: Response) => {
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    req.log?.warn({ requestId, error: message }, "Deep readiness: database check failed");
+    req.log?.warn(
+      { requestId, error: message },
+      "Deep readiness: database check failed",
+    );
     checks.database = {
       ok: false,
-      detail: message === "timeout" ? "Tempo limite" : "Falha ao consultar o banco",
+      detail:
+        message === "timeout" ? "Tempo limite" : "Falha ao consultar o banco",
       durationMs: Math.round(performance.now() - dbStart),
     };
   }

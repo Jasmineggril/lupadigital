@@ -1,6 +1,16 @@
 name: Deploy LUPA Digital (VPS)
 
-# Roda somente depois que o "Node.js CI" passa em um push na main.
+# Publica a main na VPS (lupadigital.niaundf.cloud) depois que o "Node.js CI"
+# passa num push na main — ou por disparo manual (Run workflow).
+#
+# O que faz:
+#   1. confere se os segredos VPS_SSH_PRIVATE_KEY e VPS_KNOWN_HOSTS existem;
+#   2. envia scripts/ops/deploy-vps.sh por SSH (atualiza o repositório, compila,
+#      publica o site e reinicia a API no pm2);
+#   3. só fica verde se o site confirmar o commit publicado (deploy-sha.txt e
+#      /api/healthz). Um deploy que não acontece FALHA o job.
+#
+# Configuração do servidor: deploy/vps/LEIA-ME.md
 on:
   workflow_run:
     workflows: ["Node.js CI"]
@@ -8,11 +18,17 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions: {}
+permissions:
+  contents: read
 
 concurrency:
   group: deploy-lupadigital-pm2
   cancel-in-progress: false
+
+env:
+  VPS_HOST: root@niaundf.cloud
+  PUBLIC_URL: https://lupadigital.niaundf.cloud
+  REPO: Jasmineggril/lupadigital
 
 jobs:
   deploy:
@@ -21,17 +37,103 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
 
     steps:
-      - name: Deploy via SSH
+      - uses: actions/checkout@v4
+
+      - name: Confere os segredos da VPS
         env:
           SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
           KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
+          faltando=""
+          [ -n "$SSH_KEY" ] || faltando="$faltando VPS_SSH_PRIVATE_KEY"
+          [ -n "$KNOWN_HOSTS" ] || faltando="$faltando VPS_KNOWN_HOSTS"
+          if [ -n "$faltando" ]; then
+            echo "::error::Segredos ausentes:$faltando — sem eles nada é publicado. Como gerar: deploy/vps/LEIA-ME.md"
+            exit 1
+          fi
+
+      - name: Publica na VPS (SSH)
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          EXPECT_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/deploy
           chmod 600 ~/.ssh/deploy
           printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
-          # A VPS ignora qualquer comando enviado: esta chave só executa o script de deploy.
-          ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes root@niaundf.cloud
+
+          # A chave pode ser restrita a um comando fixo no servidor (forced
+          # command): nesse caso a VPS ignora o que vier daqui e roda o script
+          # dela. Nos dois casos, quem manda é o código da main.
+          # O exit code é o do deploy: falha no servidor = job vermelho aqui.
+          ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o BatchMode=yes \
+              -o StrictHostKeyChecking=yes -o ConnectTimeout=20 \
+              -o ServerAliveInterval=15 -o LogLevel=ERROR \
+              "$VPS_HOST" "bash -s -- '$EXPECT_SHA'" < scripts/ops/deploy-vps.sh
+
+      - name: Confere se o site publicou o commit
+        env:
+          EXPECT_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+
+          # O deploy grava deploy-sha.txt na raiz do site. Se não aparecer em
+          # ~6 minutos, o deploy não aconteceu (mesmo que o SSH tenha "passado").
+          sha=""
+          for _ in $(seq 1 36); do
+            corpo="$(curl -fsS --max-time 10 "$PUBLIC_URL/deploy-sha.txt" 2>/dev/null || true)"
+            if printf '%s' "$corpo" | grep -Eq '^[0-9a-f]{40}$'; then
+              sha="$(printf '%s' "$corpo" | tr -d '[:space:]')"
+              break
+            fi
+            sleep 10
+          done
+
+          if [ -z "$sha" ]; then
+            echo "::error::O site não publicou deploy-sha.txt: o deploy não aconteceu (chave SSH, caminho do repositório ou root do nginx). Procedimento: deploy/vps/LEIA-ME.md"
+            exit 1
+          fi
+
+          main_tip="$(curl -fsS --max-time 15 "https://api.github.com/repos/$REPO/commits/main" | jq -r .sha)"
+          if [ "$sha" = "$EXPECT_SHA" ]; then
+            echo "No ar: $sha (commit do deploy)"
+          elif [ "$sha" = "$main_tip" ]; then
+            echo "No ar: $sha — mais novo que $EXPECT_SHA; outro push chegou antes e a main está inteira publicada"
+          else
+            echo "::error::No ar está $sha, mas o esperado era $EXPECT_SHA (main: $main_tip). O site não foi atualizado."
+            exit 1
+          fi
+
+          health="$(curl -fsS --max-time 10 "$PUBLIC_URL/api/healthz")"
+          if ! printf '%s' "$health" | grep -q '"status":"ok"'; then
+            echo "::error::/api/healthz não está ok: $health"
+            exit 1
+          fi
+          echo "/api/healthz: $health"
+
+      - name: Diagnóstico (banco, IA e versão)
+        if: always()
+        env:
+          EXPECT_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          health="$(curl -fsS --max-time 10 "$PUBLIC_URL/api/healthz" 2>/dev/null || echo 'sem resposta')"
+          ready="$(curl -fsS --max-time 10 "$PUBLIC_URL/api/readyz" 2>/dev/null || echo 'sem resposta')"
+          deep="$(curl -fsS --max-time 25 "$PUBLIC_URL/api/readyz/deep" 2>/dev/null || echo 'sem resposta')"
+
+          {
+            echo "## Deploy em $PUBLIC_URL"
+            echo "- commit esperado: \`$EXPECT_SHA\`"
+            echo "- \`/api/healthz\`: $health"
+            echo "- \`/api/readyz\`: $ready"
+            echo "- \`/api/readyz/deep\`: $deep"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # Publicado, mas sem IA: o deploy está certo e a instalação não.
+          if printf '%s' "$deep" | grep -q '"ai":{"ok":false'; then
+            echo "::warning::A IA está desativada nesta VPS: falta GROQ_API_KEY no .env do servidor (deploy/vps/LEIA-ME.md)"
+          fi

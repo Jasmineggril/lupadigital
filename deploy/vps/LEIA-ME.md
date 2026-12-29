@@ -1,0 +1,193 @@
+# LUPA Digital na VPS do NIAUnDF — guia de implantação
+
+O LUPA está publicado em **duas** Vercel/Supabase e nesta VPS:
+
+|                   | endereço                                      | quem publica                          |
+| ----------------- | --------------------------------------------- | ------------------------------------- |
+| Produção (Vercel) | `lupa-digital.vercel.app`                     | push na `main` (integração da Vercel) |
+| VPS do NIAUnDF    | `lupadigital.niaundf.cloud` (179.236.225.248) | **GitHub Actions → `deploy-vps.yml`** |
+
+As duas usam o **mesmo banco e as mesmas contas** (Supabase). Quem aplica
+migração é a integração GitHub → Supabase; **nunca** ligue
+`LUPA_RUN_MIGRATIONS_ON_START` aqui.
+
+## Como funciona o deploy
+
+```
+push na main
+   └─ Node.js CI (testes)  ──passou──▶  Deploy LUPA Digital (VPS)
+                                            │ SSH: scripts/ops/deploy-vps.sh
+                                            ▼
+                              VPS: git pull → pnpm install → build
+                                   → publica o site → pm2 restart da API
+                                   → grava <site>/deploy-sha.txt
+                                            │
+                                            ▼
+                     o workflow espera o site confirmar o commit publicado
+```
+
+Arquivos:
+
+| arquivo                             | papel                                      |
+| ----------------------------------- | ------------------------------------------ |
+| `.github/workflows/deploy-vps.yml`  | dispara depois do CI e confere se publicou |
+| `scripts/ops/deploy-vps.sh`         | o que roda **dentro** da VPS               |
+| `deploy/vps/ecosystem.config.cjs`   | processo da API no pm2                     |
+| `deploy/vps/nginx-lupadigital.conf` | site estático + `/api` → API               |
+
+---
+
+## Instalação (uma vez)
+
+### 1. DNS — já feito
+
+`lupadigital.niaundf.cloud` → `A 179.236.225.248` (mesmo IP do `niaundf.cloud`).
+
+### 2. Ferramentas no servidor
+
+```bash
+node -v          # precisa ser 22.x
+npm i -g pnpm@9.15.9 pm2
+pm2 startup     # e o comando que ele imprimir
+nginx -v
+```
+
+### 3. Código e `.env`
+
+```bash
+git clone https://github.com/Jasmineggril/lupadigital.git /var/www/lupadigital
+cd /var/www/lupadigital
+cp .env.example .env && nano .env     # chmod 600 .env
+```
+
+Copie do painel da Vercel (Settings → Environment Variables) — **todos**:
+
+| variável                                                   | obrigatória        | nota                                                                   |
+| ---------------------------------------------------------- | ------------------ | ---------------------------------------------------------------------- |
+| `GROQ_API_KEY`                                             | **sim, para a IA** | sem ela `/api/readyz/deep` responde 503 e **nenhuma análise funciona** |
+| `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SUPABASE_JWKS_URL` | sim                | service role: só no servidor                                           |
+| `DATABASE_URL`                                             | sim                | pooler `*.pooler.supabase.com:6543`                                    |
+| `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`              | sim                | entram no bundle do site no **build**                                  |
+| `ALLOWED_ORIGINS`                                          | não                | o próprio domínio já é aceito                                          |
+| `CRON_SECRET`                                              | não                | deixe vazio: a Vercel já coleta uma vez por dia                        |
+| `LUPA_RUN_MIGRATIONS_ON_START`                             | não                | **nunca** ligar aqui                                                   |
+
+O `.env` é lido pela API na hora de subir (`src/load-env.ts`) e pelo build do
+site (Vite). Não é rastreado pelo Git: os deploys nunca apagam.
+
+### 4. Configuração do deploy
+
+`/etc/lupadigital/deploy.env` (sem segredos — segredos ficam só no `.env`):
+
+```bash
+LUPA_DIR=/var/www/lupadigital
+LUPA_BRANCH=main
+LUPA_PORT=3001                      # tem de bater com proxy_pass do nginx
+LUPA_APP_NAME=lupadigital-api
+LUPA_PUBLIC_URL=https://lupadigital.niaundf.cloud
+# Só se o nginx servir o site de OUTRO diretório (confira com: nginx -T | grep root)
+# LUPA_WEB_ROOT=/caminho/que/o/nginx/serve
+```
+
+Para achar o que já está em uso antes de decidir:
+
+```bash
+nginx -T | grep -E "server_name|root |proxy_pass"     # porta da API e root do site
+pm2 ls && pm2 env 0 | grep -E "PORT|NODE_ENV"         # processo atual, se houver
+```
+
+### 5. nginx e HTTPS
+
+```bash
+sudo cp deploy/vps/nginx-lupadigital.conf /etc/nginx/sites-available/lupadigital
+sudo ln -s /etc/nginx/sites-available/lupadigital /etc/nginx/sites-enabled/
+sudo certbot --nginx -d lupadigital.niaundf.cloud
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+> O `root` do exemplo é `/var/www/lupadigital/artifacts/lupa-publica/dist/public`
+> (saída do build). Se o site for servido de outro lugar, mude o `root` **ou**
+> defina `LUPA_WEB_ROOT` — o deploy confere isso e **falha** se o nginx estiver
+> publicando de outro diretório.
+
+### 6. Chave SSH e segredos do GitHub
+
+```bash
+# no SEU computador
+ssh-keygen -t ed25519 -f lupa-deploy -N ""
+ssh-copy-id -i lupa-deploy.pub root@lupadigital.niaundf.cloud   # ou cole na mão em ~/.ssh/authorized_keys
+
+# known_hosts (valor do secret VPS_KNOWN_HOSTS)
+ssh-keyscan -t ed25519 lupadigital.niaundf.cloud
+```
+
+No repositório: **Settings → Secrets and variables → Actions**
+
+| secret                | conteúdo                                                          |
+| --------------------- | ----------------------------------------------------------------- |
+| `VPS_SSH_PRIVATE_KEY` | conteúdo de `lupa-deploy` (sem comentários; o workflow tira `\r`) |
+| `VPS_KNOWN_HOSTS`     | a linha do `ssh-keyscan`                                          |
+
+Sem esses dois segredos o workflow **falha avisando o que falta** — ele não
+finge mais que publicou.
+
+> **Chave restrita (opcional).** Se o `authorized_keys` tiver
+> `command="/caminho/do/script"`, a VPS ignora o comando enviado pelo workflow e
+> roda o script dela. Nesse caso o script precisa ser o mesmo
+> `scripts/ops/deploy-vps.sh` (atualize-o com `git pull`), senão o deploy volta
+> a não acontecer.
+
+### 7. Supabase: permitir este domínio
+
+**Supabase → Authentication → URL Configuration → Redirect URLs**, acrescentar:
+
+```
+https://lupadigital.niaundf.cloud/**
+```
+
+Sem isso, cadastro e recuperação de senha mandam a pessoa para a Vercel.
+
+---
+
+## Rodando o deploy
+
+**Automático:** push na `main` com o CI verde dispara `Deploy LUPA Digital (VPS)`.
+
+**Na mão (servidor):**
+
+```bash
+cd /var/www/lupadigital && bash scripts/ops/deploy-vps.sh
+```
+
+**Na mão (GitHub):** Actions → _Deploy LUPA Digital (VPS)_ → Run workflow.
+
+## Conferindo
+
+```bash
+curl -fsS https://lupadigital.niaundf.cloud/deploy-sha.txt   # commit publicado
+curl -fsS https://lupadigital.niaundf.cloud/api/healthz      # status ok + version
+curl -fsS https://lupadigital.niaundf.cloud/api/readyz       # banco ok
+curl -fsS https://lupadigital.niaundf.cloud/api/readyz/deep  # banco + IA (precisa de 200)
+```
+
+`/api/readyz/deep` com `"ai":{"ok":false}` e a mensagem _"Nenhuma chave de
+provedor de IA configurada"_ → falta `GROQ_API_KEY` no `.env`; reinicie com
+`bash scripts/ops/deploy-vps.sh` depois de editar.
+
+## Sintomas e causas
+
+| sintoma                                            | causa provável                                                                    | correção                                                           |
+| -------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| job verde, site antigo                             | (caso antigo) SSH sem comando nenhum                                              | já corrigido: o workflow envia o script e confere `deploy-sha.txt` |
+| job vermelho: "segredos ausentes"                  | `VPS_SSH_PRIVATE_KEY`/`VPS_KNOWN_HOSTS` não cadastrados                           | §6                                                                 |
+| job vermelho: "o site não publicou deploy-sha.txt" | root do nginx aponta para outro diretório, ou o repositório está em outro caminho | `LUPA_WEB_ROOT`/`LUPA_DIR` em `/etc/lupadigital/deploy.env`        |
+| job vermelho: "pm2 ausente" / "pnpm ausente"       | servidor sem ferramentas                                                          | §2                                                                 |
+| análises falham                                    | sem `GROQ_API_KEY`                                                                | §3 + reiniciar                                                     |
+| login manda para a Vercel                          | Redirect URLs do Supabase                                                         | §7                                                                 |
+| `/api` 502                                         | API caiu ou porta errada                                                          | `pm2 logs lupadigital-api`, bater `LUPA_PORT` com o nginx          |
+
+## Fora do escopo deste pacote
+
+- **Backup do banco**: o mesmo da Vercel — ver `docs/operacao/seguranca-e-recuperacao.md`.
+- **Coleta de editais**: continua sendo a Vercel (`CRON_SECRET` vazio aqui).
+- **Docker**: existe outra via, testada, em `deploy/ciia/` (Caddy em vez de nginx).

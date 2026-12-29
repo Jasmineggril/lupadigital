@@ -110589,8 +110589,10 @@ function getRequestId(req) {
   return req.id ?? "unknown";
 }
 router.get("/healthz", (_req, res) => {
+  const version4 = process.env.LUPA_GIT_SHA?.trim();
   res.json({
     status: "ok",
+    ...version4 ? { version: version4 } : {},
     timestamp: (/* @__PURE__ */ new Date()).toISOString(),
     uptime: Math.round(process.uptime()),
     memory: {

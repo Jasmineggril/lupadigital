@@ -114,7 +114,7 @@ jobs:
           done
 
           if [ -z "$sha" ]; then
-            echo "::error::O site não publicou deploy-sha.txt: o deploy não aconteceu (chave SSH, caminho do repositório ou root do nginx). Procedimento: deploy/vps/LEIA-ME.md"
+            echo "::error::O site não publicou deploy-sha.txt. Causa já confirmada: forced command na chave SSH — o servidor roda OUTRO deploy (build + pm2 reload) e ignora o nosso script. Correção: deploy/vps/LEIA-ME.md, seção 'Deploy concorrente na VPS'."
             exit 1
           fi
 

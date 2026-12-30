@@ -36,13 +36,15 @@ export function isAllowedHost(url: string, allowedHosts: string[]): boolean {
 }
 
 const DOCUMENT_EXT = /\.(pdf|docx?|odt|xlsx?|ods|zip|rar)$/i;
+/** Portais CMS/Liferay (ex.: FAPDF) servem PDFs em /documents/.../arquivo.pdf/<uuid>. */
+const LIFERAY_DOCUMENT_EXT = /\.(pdf|docx?|odt|xlsx?|ods|zip|rar)\/[0-9a-f-]{8,}(?:\/.*)?$/i;
 /** Portal do GDF (Liferay): "/documents/d/fap/edital-n-01-2026-pdf" e "…-pdf-1" são arquivos sem extensão. */
 const LIFERAY_DOCUMENT = /^\/documents\/d\/.+-(pdf|docx?|odt|xlsx?|ods|zip|rar)(-\d+)?$/i;
 
 export function isDocumentUrl(url: string): boolean {
   try {
     const { pathname } = new URL(url);
-    return DOCUMENT_EXT.test(pathname) || LIFERAY_DOCUMENT.test(pathname);
+    return DOCUMENT_EXT.test(pathname) || LIFERAY_DOCUMENT_EXT.test(pathname) || LIFERAY_DOCUMENT.test(pathname);
   } catch {
     return false;
   }

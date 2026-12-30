@@ -24,7 +24,7 @@
 import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
 import { GlobalWorkerOptions } from "pdfjs-dist/legacy/build/pdf.mjs";
 import pdfWorker from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
-import { createWorker } from "tesseract.js";
+import { getSupabaseSessionToken } from "@/lib/supabase";
 
 GlobalWorkerOptions.workerSrc = pdfWorker;
 
@@ -192,6 +192,7 @@ async function renderPdfPagesToBase64(
 }
 
 async function ocrPdfViaTesseract(pages: string[]): Promise<string> {
+  const { createWorker } = await import("tesseract.js");
   const langs = ["por", "eng"];
   let lastError: Error | null = null;
 
@@ -220,12 +221,15 @@ async function ocrPdfViaTesseract(pages: string[]): Promise<string> {
 async function ocrPdfViaServer(pages: string[]): Promise<string> {
   const BATCH = 8; // pages per API call — keeps payload < ~6 MB per request
   const parts: string[] = [];
+  const token = await getSupabaseSessionToken().catch(() => null);
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
 
   for (let i = 0; i < pages.length; i += BATCH) {
     const batch = pages.slice(i, i + BATCH);
     const res = await fetch(`${API_BASE}/edital/ocr-pdf`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({ pages: batch }),
     });
 

@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { MemoryStore, defaultSources } from "../store";
 import { crawlSource, persistCrawl, runCollection } from "../collector/crawler";
 import { classifyPage, extractFields, findEditalNumbers, inferStatus, parseHtml } from "../collector/parse";
-import { normalizeUrl } from "../collector/urls";
+import { isDocumentUrl, normalizeUrl } from "../collector/urls";
 import { FIXTURE_PAGES, fixtureFetcher } from "./fixtures";
 
 const BASE = "https://www.fap.df.gov.br";
@@ -17,6 +17,12 @@ describe("URLs", () => {
   it("normaliza barra final, fragmento e rastreamento (evita ciclos e duplicatas)", () => {
     expect(normalizeUrl(`${BASE}/editais/edital-01-2026/?utm_source=x#topo`)).toBe(`${BASE}/editais/edital-01-2026`);
     expect(normalizeUrl("javascript:void(0)")).toBeNull();
+  });
+
+  it("reconhece PDFs diretos e URLs Liferay com UUID após .pdf", () => {
+    expect(isDocumentUrl(`${BASE}/arquivos/edital-01-2026.pdf`)).toBe(true);
+    expect(isDocumentUrl(`${BASE}/documents/10180/12345/edital-09-2026.pdf/a1b2c3d4-e5f6-7890-abcd-ef1234567890`)).toBe(true);
+    expect(isDocumentUrl(`${BASE}/editais-fapdf-20261`)).toBe(false);
   });
 });
 
@@ -225,5 +231,34 @@ describe("coleta", () => {
     const stats = await persistCrawl(store, source(), crawl);
     expect(stats.criadas).toBe(0);
     expect((await store.listOpportunities()).length).toBe(3);
+  });
+
+  it("ignora links de menu/rodapé na fila BFS e coleta editais listados via PDFs Liferay em página agregadora", async () => {
+    const liferayEdital = `${BASE}/documents/10180/99/edital-09-2026.pdf/a1b2c3d4-e5f6-7890-abcd-ef1234567890`;
+    const liferayRet = `${BASE}/documents/10180/99/retificacao-01-edital-09-2026.pdf/f0e1d2c3-b4a5-6789-0123-456789abcdef`;
+    const pages: Record<string, string> = {
+      [`${BASE}/editais-fapdf-20261`]: `<!doctype html><html><head><title>Editais 2026 — FAPDF</title></head><body>
+        <header><h1>FAPDF</h1><nav><a href="${BASE}/institucional">Institucional</a><a href="${BASE}/noticias">Notícias</a></nav></header>
+        <main>
+          <h1>Editais FAPDF 2026</h1>
+          <ul>
+            <li><a href="${liferayEdital}">Edital nº 09/2026 – Apoio à Pesquisa UnDF</a></li>
+            <li><a href="${liferayRet}">1ª Retificação do Edital nº 09/2026</a></li>
+          </ul>
+        </main>
+        <footer><a href="${BASE}/ouvidoria">Ouvidoria</a></footer>
+      </body></html>`,
+    };
+    const store = new MemoryStore();
+    await store.updateSource("fapdf", { start_urls: [`${BASE}/editais-fapdf-20261`] });
+    const { fetcher, calls } = fixtureFetcher(pages);
+    const run = await runCollection(store, "fapdf", { fetcher, sleep: noSleep, trigger: "manual", triggeredBy: null });
+    expect(calls).toEqual([`${BASE}/editais-fapdf-20261`]);
+    expect(run.status).toBe("succeeded");
+    const opps = await store.listOpportunities();
+    expect(opps).toHaveLength(1);
+    expect(opps[0].edital_number).toBe("09/2026");
+    expect(opps[0].canonical_url).toBe(liferayEdital);
+    expect(opps[0].documents.map((d) => d.kind).sort()).toEqual(["edital", "retificacao"]);
   });
 });

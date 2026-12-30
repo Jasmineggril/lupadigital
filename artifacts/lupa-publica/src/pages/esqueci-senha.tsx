@@ -46,7 +46,7 @@ export default function EsqueciSenha() {
 
   return (
     <AuthLayout
-      eyebrow="Conta docente"
+      eyebrow="Conta gratuita"
       title="Recuperar senha"
       description="Informe o e-mail da sua conta. Enviaremos um link para você definir uma nova senha."
       footer={
@@ -80,7 +80,7 @@ export default function EsqueciSenha() {
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             error={error && !EMAIL_RE.test(email.trim()) ? error : null}
-            placeholder="nome@undf.edu.br…"
+            placeholder="voce@exemplo.com"
           />
           <Button type="submit" className="w-full" disabled={submitting || left > 0} aria-busy={submitting}>
             {submitting ? "Enviando…" : left > 0 ? `Aguarde ${left}s` : "Enviar link"}

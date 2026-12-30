@@ -35,6 +35,10 @@ describe("isOriginAllowed", () => {
     expect(isOriginAllowed({ ...base, origin: "https://lupa-digital.vercel.app.evil.com" })).toBe(false);
   });
 
+  it("recusa downgrade http: em produção mesmo com o mesmo host", () => {
+    expect(isOriginAllowed({ ...base, origin: "http://lupa-digital.vercel.app" })).toBe(false);
+  });
+
   it("libera tudo em desenvolvimento", () => {
     expect(isOriginAllowed({ ...base, nodeEnv: "development", origin: "http://localhost:5173" })).toBe(true);
   });

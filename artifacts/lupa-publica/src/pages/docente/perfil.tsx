@@ -266,7 +266,7 @@ export default function Perfil() {
                   </select>
                   <p id="formacao-ajuda" className="text-xs text-slate-600">Por que perguntamos: bolsas e editais costumam exigir formação em curso ou concluída.</p>
                 </div>
-                <TextField label="Curso ou área da formação" value={form!.formacao_curso ?? ""} onChange={(e) => set("formacao_curso", e.target.value)} hint="Ex.: Doutorado em Saúde Coletiva" error={err("formacao_curso")} />
+                <TextField label="Curso ou área da formação" value={form!.formacao_curso ?? ""} onChange={(e) => set("formacao_curso", e.target.value)} hint="Ex.: Graduação em Enfermagem, Mestrado em Educação ou Doutorado em Saúde Coletiva" error={err("formacao_curso")} />
               </div>
               <div className="grid gap-5 sm:grid-cols-2">
                 <TextField label="Cidade ou UF" value={form!.localizacao ?? ""} onChange={(e) => set("localizacao", e.target.value)} hint="Por que perguntamos: há editais restritos a uma região (ex.: DF)." error={err("localizacao")} autoComplete="address-level2" />
@@ -288,8 +288,8 @@ export default function Perfil() {
             <Section title="Identificação e instituição">
               <TextField label="Nome de exibição" value={form!.display_name ?? ""} onChange={(e) => set("display_name", e.target.value)} hint={<SourceTag profile={data!.profile} field="display_name" />} error={err("display_name")} />
               <div className="grid gap-5 sm:grid-cols-2">
-                <TextField label="Instituição" value={form!.institution ?? ""} onChange={(e) => set("institution", e.target.value)} placeholder="UnDF" hint={<SourceTag profile={data!.profile} field="institution" />} error={err("institution")} />
-                <TextField label="Escola / unidade" value={form!.unit ?? ""} onChange={(e) => set("unit", e.target.value)} hint={<SourceTag profile={data!.profile} field="unit" />} error={err("unit")} />
+                <TextField label="Instituição (opcional)" value={form!.institution ?? ""} onChange={(e) => set("institution", e.target.value)} placeholder="Ex.: UnDF, UnB, IFB, empresa ou autônomo" hint={<SourceTag profile={data!.profile} field="institution" />} error={err("institution")} />
+                <TextField label="Escola, curso ou unidade (opcional)" value={form!.unit ?? ""} onChange={(e) => set("unit", e.target.value)} hint={<SourceTag profile={data!.profile} field="unit" />} error={err("unit")} />
               </div>
               <div className="grid gap-5 sm:grid-cols-2">
                 <div className="space-y-1.5">

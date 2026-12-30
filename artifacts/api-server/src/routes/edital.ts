@@ -30,7 +30,6 @@ import { getStore } from "../lib/lupa/store";
 import { Router, type IRouter } from "express";
 import * as cheerio from "cheerio";
 import { z } from "zod";
-import multer from "multer";
 import { randomUUID } from "crypto";
 import { httpSelect, httpSelectTwoFilters, httpInsert, httpDelete, httpCount, httpUpdate, httpUpdateVersioned } from "../lib/db-http";
 import {
@@ -40,15 +39,6 @@ import {
   ListEditalHistoryResponse,
   ExtractEditalFromUrlBody,
 } from "@workspace/api-zod";
-
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 20 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => {
-    if (file.mimetype === "application/pdf") cb(null, true);
-    else cb(new Error("Apenas arquivos PDF são aceitos"));
-  },
-});
 
 // AI analyze logic consolidated into AIService (see src/lib/aiService.ts)
 
@@ -713,7 +703,7 @@ router.post("/edital/ocr-pdf", async (req, res): Promise<void> => {
 
   try {
     // Delegado ao AIService para garantir logging centralizado e rastreabilidade
-    const text = await ocrPdf(pages as string[]);
+    const text = await ocrPdf(pages as string[], { userId: getReqUserId(req) });
     res.json({ text });
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);

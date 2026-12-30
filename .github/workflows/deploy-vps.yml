@@ -1,6 +1,18 @@
 name: Deploy LUPA Digital (VPS)
 
-# Roda somente depois que o "Node.js CI" passa em um push na main.
+# Publica a main na VPS (lupadigital.niaundf.cloud) depois que o "Node.js CI"
+# passa num push na main — ou por disparo manual (Run workflow).
+#
+# O que faz:
+#   1. confere se os segredos VPS_SSH_PRIVATE_KEY e VPS_KNOWN_HOSTS existem;
+#   2. envia scripts/ops/deploy-vps.sh por SSH (o forced command da VPS hoje
+#      roda o deploy do Enomoto — ver deploy/vps/LEIA-ME.md — mas o script
+#      assume quando a chave for normalizada);
+#   3. compara o bundle do site publicado com o do nosso build (o Vite é
+#      determinístico: mesmo lockfile => mesmo index-<hash>.js). Só fica verde
+#      se o código da main estiver no ar. Um deploy ausente FALHA o job.
+#
+# Configuração do servidor: deploy/vps/LEIA-ME.md
 on:
   workflow_run:
     workflows: ["Node.js CI"]
@@ -8,11 +20,17 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions: {}
+permissions:
+  contents: read
 
 concurrency:
   group: deploy-lupadigital-pm2
   cancel-in-progress: false
+
+env:
+  VPS_HOST: root@niaundf.cloud
+  PUBLIC_URL: https://lupadigital.niaundf.cloud
+  REPO: Jasmineggril/lupadigital
 
 jobs:
   deploy:
@@ -21,17 +39,251 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    # contents: write para o step de diagnóstico publicar o relatório na branch
+    # deploy-diag (repo público => legível sem login, diferente de logs/summary).
+    permissions:
+      contents: write
 
     steps:
-      - name: Deploy via SSH
+      - uses: actions/checkout@v4
+
+      - name: Confere os segredos da VPS
         env:
           SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
           KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
+          faltando=""
+          [ -n "$SSH_KEY" ] || faltando="$faltando VPS_SSH_PRIVATE_KEY"
+          [ -n "$KNOWN_HOSTS" ] || faltando="$faltando VPS_KNOWN_HOSTS"
+          if [ -n "$faltando" ]; then
+            echo "::error::Segredos ausentes:$faltando — sem eles nada é publicado. Como gerar: deploy/vps/LEIA-ME.md"
+            exit 1
+          fi
+
+      - name: Publica na VPS (SSH)
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          EXPECT_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          # Faz o script emitir ::error/::notice no stdout: anotação do check-run
+          # é pública no repo, então o motivo da falha chega sem login no GitHub.
+          LUPA_CI_ANNOTATIONS: "1"
+        run: |
+          set -euo pipefail
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/deploy
           chmod 600 ~/.ssh/deploy
           printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
-          # A VPS ignora qualquer comando enviado: esta chave só executa o script de deploy.
-          ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes root@niaundf.cloud
+
+          # A chave pode ser restrita a um comando fixo no servidor (forced
+          # command): nesse caso a VPS ignora o que vier daqui e roda o script
+          # dela. Nos dois casos, quem manda é o código da main.
+          # O exit code é o do deploy: falha no servidor = job vermelho aqui.
+          # LUPA_CI_ANNOTATIONS vai INLINE: variável de step não atravessa o SSH.
+          set +e
+          ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o BatchMode=yes \
+              -o StrictHostKeyChecking=yes -o ConnectTimeout=20 \
+              -o ServerAliveInterval=15 -o LogLevel=ERROR \
+              "$VPS_HOST" "LUPA_CI_ANNOTATIONS=1 bash -s -- '$EXPECT_SHA'" < scripts/ops/deploy-vps.sh
+          rc=$?
+          set -e
+          # 255 = o próprio ssh não conseguiu falar com a VPS (timeout/redes).
+          # Nesse caso nem o script de diagnóstico conecta, então o motivo tem
+          # de ser anotado aqui, no próprio step.
+          if [ "$rc" -eq 255 ]; then
+            echo "::error title=SSH não conectou na VPS::timeout na porta 22 de $VPS_HOST. A porta está aberta para outras máquinas, então há bloqueio seletivo (fail2ban/iptables) ou o sshd caiu. Procedimento: deploy/vps/LEIA-ME.md"
+            exit 1
+          fi
+          exit "$rc"
+
+      # O deploy da VPS é feito por OUTRO mecanismo (forced command do Enomoto,
+      # ver deploy/vps/LEIA-ME.md), que não escreve deploy-sha.txt. Para saber se
+      # o código da main está no ar sem depender dele, compilamos o site aqui e
+      # conferimos se o servidor serve o MESMO bundle: o Vite é determinístico
+      # (mesmo pnpm-lock.yaml => mesmo index-<hash>.js em qualquer máquina).
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Compila o site (bundle esperado)
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile --prod=false
+          pnpm --filter @workspace/lupa-publica run build
+          esperado="$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' \
+            artifacts/lupa-publica/dist/public/index.html | head -n1)"
+          if [ -z "$esperado" ]; then
+            echo "::error::não consegui ler o bundle principal do build (index.html sem assets/index-*.js)"
+            exit 1
+          fi
+          echo "BUNDLE_ESPERADO=$esperado" >> "$GITHUB_ENV"
+          echo "bundle esperado: $esperado"
+
+      - name: Confere se o site publicou o commit
+        env:
+          EXPECT_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+
+          # O SSH acima disparou o build do deploy concorrente; o nosso build
+          # deu tempo de terminar. Confirmamos pelo bundle no ar (6 x 10s de folga).
+          no_ar=""
+          for _ in $(seq 1 6); do
+            if curl -fsSI --max-time 10 "$PUBLIC_URL/$BUNDLE_ESPERADO" >/dev/null 2>&1; then
+              no_ar=1
+              break
+            fi
+            sleep 10
+          done
+
+          if [ -z "$no_ar" ]; then
+            servido="$(curl -fsS --max-time 10 "$PUBLIC_URL/" 2>/dev/null \
+              | grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' | head -n1 || true)"
+            echo "::error title=O código da main não está publicado::esperado $BUNDLE_ESPERADO (commit $EXPECT_SHA); o site serve '${servido:-nenhum bundle}'. Ou o build da VPS divergiu (node/pnpm diferentes) ou o deploy não rodou. Procedimento: deploy/vps/LEIA-ME.md"
+            exit 1
+          fi
+          echo "No ar: $PUBLIC_URL/$BUNDLE_ESPERADO (bundle do $EXPECT_SHA)"
+
+          health="$(curl -fsS --max-time 10 "$PUBLIC_URL/api/healthz")"
+          if ! printf '%s' "$health" | grep -q '"status":"ok"'; then
+            echo "::error::/api/healthz não está ok: $health"
+            exit 1
+          fi
+          echo "/api/healthz: $health"
+
+      - name: Diagnóstico no servidor (o site não confirmou o commit)
+        if: failure()
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -uo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/deploy
+          chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
+
+          # Coleta os fatos que o check externo não vê: de onde o nginx serve,
+          # onde o deploy-sha.txt parou, o que o pm2 está rodando e se existe
+          # OUTRO mecanismo de deploy (cron, forced command) disputando o servidor.
+          # A primeira linha do /var/log/lupadigital-deploy.log prova se ESTE
+          # script rodou ou se o stdin não chegou (forced command).
+          diagnostico="$(ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o BatchMode=yes \
+              -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o LogLevel=ERROR \
+              "$VPS_HOST" "PUBLIC_URL='$PUBLIC_URL' bash -s" 2>&1 <<'DIAG' || true
+          echo "### log persistente do deploy (/var/log/lupadigital-deploy.log)"
+          if [ -s /var/log/lupadigital-deploy.log ]; then
+            tail -n 30 /var/log/lupadigital-deploy.log | sed 's/^/    /'
+          else
+            echo "    VAZIO ou ausente: este script NUNCA rodou neste servidor (stdin não chegou ou forced command atendeu o SSH)"
+          fi
+          echo
+          echo "### nginx: server_name x root"
+          command -v nginx >/dev/null && nginx -T 2>/dev/null | grep -E 'server_name|^\s*root\s' | sed 's/^/    /' || echo "    nginx ausente"
+          echo
+          echo "### deploy-sha.txt (find nos diretórios comuns)"
+          find /var/www /srv /opt /home -maxdepth 7 -name deploy-sha.txt -exec ls -l {} \; 2>/dev/null | sed 's/^/    /' || true
+          echo "    (fim do find)"
+          echo
+          echo "### o que o site público responde agora"
+          echo "    deploy-sha.txt: $(curl -fsS --max-time 8 "$PUBLIC_URL/deploy-sha.txt" 2>/dev/null | head -c 120 | tr -d '\n' || echo '(não é um sha)')"
+          echo "    healthz:        $(curl -fsS --max-time 8 "$PUBLIC_URL/api/healthz" 2>/dev/null || echo '(sem resposta)')"
+          echo
+          echo "### pm2"
+          command -v pm2 >/dev/null && pm2 list --no-color 2>/dev/null | sed 's/^/    /' || echo "    pm2 ausente"
+          echo "    LUPA_GIT_SHA/PORT vistos pelo pm2:"
+          command -v pm2 >/dev/null && pm2 jlist 2>/dev/null | tr ',' '\n' | grep -E 'LUPA_GIT_SHA|"PORT"' | sed 's/^/      /' || true
+          echo
+          echo "### repositório e config (sem segredos)"
+          for d in /var/www/lupadigital /srv/lupadigital /opt/lupadigital; do
+            [ -d "$d/.git" ] && echo "    $d: $(git -C "$d" log -1 --format='%h %s' 2>/dev/null)"
+          done
+          echo "    LUPA_* em /etc/lupadigital/deploy.env:"
+          [ -r /etc/lupadigital/deploy.env ] && grep -E '^LUPA_' /etc/lupadigital/deploy.env | sed 's/^/      /' || echo "      (sem arquivo)"
+          echo
+          echo "### outros mecanismos de deploy"
+          echo "    crontab (root):"
+          crontab -l 2>/dev/null | grep -v '^#' | sed 's/^/      /' || echo "      (vazio)"
+          echo "    cron.d:"
+          ls -l /etc/cron.d/ 2>/dev/null | sed 's/^/      /' || true
+          echo "    forced command na chave do deploy:"
+          grep -h 'command=' ~/.ssh/authorized_keys /root/.ssh/authorized_keys 2>/dev/null | sed 's/^/      /' || echo "      (nenhum)"
+          echo "    outros checkouts:"
+          find / -maxdepth 4 -name '.git' -type d 2>/dev/null | grep -vE '^/proc|^/sys|lupadigital' | sed 's/^/      /' || true
+          DIAG
+          )"
+
+          {
+            echo "## Diagnóstico da VPS (o check do deploy falhou)"
+            echo '```'
+            printf '%s\n' "$diagnostico"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "$diagnostico"
+
+          # Anotações são públicas em repo público (diferente dos logs, que
+          # pedem login). Transcreve os achados decisivos para quem está de fora.
+          log_persistente="$(printf '%s\n' "$diagnostico" | sed -n '/log persistente do deploy/,/^$/p' | sed -n '2,32p')"
+          if printf '%s' "$log_persistente" | grep -q 'VAZIO ou ausente'; then
+            echo "::error title=O script de deploy nunca rodou na VPS::/var/log/lupadigital-deploy.log está vazio: o stdin do SSH não chegou ao script (ou uma forced command na chave atendeu o SSH com outra coisa). Verifique a chave VPS_SSH_PRIVATE_KEY e ~/.ssh/authorized_keys da VPS."
+          else
+            echo "::notice title=Últimas linhas do log de deploy na VPS::$(printf '%s' "$log_persistente" | tail -n 8 | tr '\n' ' | ')"
+          fi
+          if printf '%s' "$diagnostico" | grep -q 'root /'; then
+            raiz="$(printf '%s\n' "$diagnostico" | grep -m1 -oE 'root [^;]+' || true)"
+            echo "::notice title=Root do nginx na VPS::$raiz"
+          fi
+          if printf '%s' "$diagnostico" | grep -qE 'deploy-sha\.txt'; then
+            echo "::notice title=deploy-sha.txt encontrado no servidor::$(printf '%s\n' "$diagnostico" | grep -m3 'deploy-sha.txt' | tr '\n' ' | ')"
+          fi
+
+          # Logs e step summary exigem login no GitHub; um arquivo numa branch
+          # do repo público é legível por qualquer um (raw.githubusercontent).
+          # É por aqui que o relatório chega a quem não tem sessão.
+          {
+            echo "# Diagnóstico da VPS — run $GITHUB_RUN_ID ($(date -u +%FT%TZ))"
+            echo
+            echo "- commit: \`$GITHUB_SHA\`"
+            echo "- url: $GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID"
+            echo
+            printf '%s\n' "$diagnostico"
+          } > diagnostico-vps.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B deploy-diag >/dev/null 2>&1 || true
+          git add diagnostico-vps.md
+          if git commit -m "diagnóstico do deploy $GITHUB_RUN_ID" >/dev/null 2>&1; then
+            git push --force origin deploy-diag >/dev/null 2>&1 \
+              && echo "diagnóstico publicado em: $GITHUB_SERVER_URL/$REPO/blob/deploy-diag/diagnostico-vps.md" \
+              || echo "::warning::não consegui publicar diagnostico-vps.md na branch deploy-diag"
+          else
+            echo "::warning::não consegui commitar diagnostico-vps.md"
+          fi
+
+      - name: Diagnóstico (banco, IA e versão)
+        if: always()
+        env:
+          EXPECT_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          health="$(curl -fsS --max-time 10 "$PUBLIC_URL/api/healthz" 2>/dev/null || echo 'sem resposta')"
+          ready="$(curl -fsS --max-time 10 "$PUBLIC_URL/api/readyz" 2>/dev/null || echo 'sem resposta')"
+          deep="$(curl -fsS --max-time 25 "$PUBLIC_URL/api/readyz/deep" 2>/dev/null || echo 'sem resposta')"
+
+          {
+            echo "## Deploy em $PUBLIC_URL"
+            echo "- commit esperado: \`$EXPECT_SHA\`"
+            echo "- \`/api/healthz\`: $health"
+            echo "- \`/api/readyz\`: $ready"
+            echo "- \`/api/readyz/deep\`: $deep"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # Publicado, mas sem IA: o deploy está certo e a instalação não.
+          if printf '%s' "$deep" | grep -q '"ai":{"ok":false'; then
+            echo "::warning::A IA está desativada nesta VPS: falta GROQ_API_KEY no .env do servidor (deploy/vps/LEIA-ME.md)"
+          fi

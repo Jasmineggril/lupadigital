@@ -14,6 +14,8 @@ export {
   getOpenAIBaseURL,
   createWithFallback,
   geminiCreate,
+  isRetryableProviderError,
+  getFallbackProviders,
   type FallbackResult,
 } from "./client";
 export { generateImageBuffer, editImages } from "./image";

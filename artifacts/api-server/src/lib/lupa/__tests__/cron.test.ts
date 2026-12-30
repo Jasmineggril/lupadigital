@@ -38,4 +38,12 @@ describe("dueSources (quando coletar)", () => {
     expect(d.action).toBe("coletar");
     expect(d.motivo).toMatch(/presa/);
   });
+  it("execução parcial com 0 editais tenta novamente após 1h (sem esperar 24h)", () => {
+    const emptyPartialRecent = { ...run(30, "partial", now), stats: { oportunidades: 0 } };
+    const emptyPartialOld = { ...run(70, "partial", now), stats: { oportunidades: 0 } };
+    const nonEmptyPartial = { ...run(70, "partial", now), stats: { oportunidades: 3 } };
+    expect(dueSources([src()], [emptyPartialRecent], now)[0].action).toBe("pular");
+    expect(dueSources([src()], [emptyPartialOld], now)[0].action).toBe("coletar");
+    expect(dueSources([src()], [nonEmptyPartial], now)[0].action).toBe("pular");
+  });
 });

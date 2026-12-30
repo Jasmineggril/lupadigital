@@ -177,11 +177,11 @@ export function QuickViewContent({ analysis, agentName, timeline, checklistCount
         </Row>
         <Row label="Elegibilidade">
           {elig && elig.length ? (
-            `Com o seu perfil docente: ${count(elig, "atendido")} atendido(s), ${count(elig, "nao_atendido")} não atendido(s), ${count(elig, "pendente")} pendente(s)`
+            `Com o seu perfil: ${count(elig, "atendido")} atendido(s), ${count(elig, "nao_atendido")} não atendido(s), ${count(elig, "pendente")} pendente(s)`
           ) : criteria.length ? (
             `${count(criteria, "atendido")} atendido(s), ${count(criteria, "nao_atendido")} não atendido(s), ${count(criteria, "pendente")} pendente(s)`
           ) : (
-            <span className="text-slate-600">use o agente Lupa Elegibilidade ou entre com seu perfil docente</span>
+            <span className="text-slate-600">use o agente Lupa Elegibilidade ou entre para comparar com o seu perfil</span>
           )}
         </Row>
         {facts.missing.some((m) => m.state === "parcial") ? (

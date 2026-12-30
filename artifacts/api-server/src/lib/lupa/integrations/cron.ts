@@ -19,6 +19,8 @@ import type { CollectionRun, OpportunitySource } from "../types";
 export const CRON_MIN_SECRET = 32;
 export const STALE_RUN_MS = 30 * 60_000;
 const SLACK_MS = 10 * 60_000;
+/** Coleta parcial que terminou com 0 editais tenta novamente após 1h em vez de esperar 24h. */
+const EMPTY_PARTIAL_RETRY_MS = 60 * 60_000;
 
 export function cronConfigured(): boolean {
   return Boolean(process.env.CRON_SECRET && process.env.CRON_SECRET.length >= CRON_MIN_SECRET);
@@ -44,6 +46,10 @@ export function dueSources(sources: OpportunitySource[], runs: CollectionRun[], 
     if (!last) return { source_id: s.id, action: "coletar", motivo: "nenhuma coleta anterior" };
     const age = now.getTime() - new Date(last.started_at).getTime();
     if (last.status === "running" && age < STALE_RUN_MS) return { source_id: s.id, action: "pular", motivo: "coleta em andamento" };
+    if (last.status === "partial" && Number(last.stats?.oportunidades ?? 0) === 0) {
+      if (age >= EMPTY_PARTIAL_RETRY_MS) return { source_id: s.id, action: "coletar", motivo: "última coleta parcial sem editais" };
+      return { source_id: s.id, action: "pular", motivo: `coleta parcial sem editais há ${Math.round(age / 60_000)} min` };
+    }
     const freq = (s.frequency_minutes ?? 1440) * 60_000;
     if (last.status !== "running" && age < freq - SLACK_MS) return { source_id: s.id, action: "pular", motivo: `última coleta há ${Math.round(age / 60_000)} min` };
     return { source_id: s.id, action: "coletar", motivo: last.status === "running" ? "execução anterior presa" : "frequência atingida" };

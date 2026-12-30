@@ -201,7 +201,14 @@ export function costGuard(kind: CostKind): RequestHandler {
       // não acontecia — a vaga ficava presa até expirar e a próxima análise da pessoa recebia 429
       // "já há análises suas em andamento".
       let released: Promise<void> | null = null;
-      const release = () => (released ??= Promise.all(leases.map((l) => b.release(l).catch(() => {}))).then(() => undefined));
+      const release = () =>
+        (released ??= Promise.race([
+          Promise.all(leases.map((l) => b.release(l).catch(() => {}))).then(() => undefined),
+          new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 2_000);
+            timer.unref?.();
+          }),
+        ]));
       const originalEnd = res.end.bind(res) as (...a: unknown[]) => typeof res;
       (res as unknown as { end: (...a: unknown[]) => typeof res }).end = (...args: unknown[]) => {
         void release().finally(() => originalEnd(...args));

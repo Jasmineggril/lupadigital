@@ -44,13 +44,13 @@ const tools = [
   { icon: Search, title: "Catálogo de editais", text: "Busque e filtre os editais coletados das fontes oficiais.", href: "/oportunidades" },
 ];
 
-const more = [
+const more: Array<{ title: string; href: string; requiresAuth?: boolean }> = [
   { title: "Meu histórico", href: "/historico" },
-  { title: "e-Lattes (leitura guiada)", href: "/niasci/elattes" },
-  { title: "Artigos científicos", href: "/niasci/artigos" },
-  { title: "Projetos de pesquisa", href: "/niasci/projetos" },
-  { title: "Planetário", href: "/niasci/planetario" },
-  { title: "Assistente IA", href: "/niasci/assistente" },
+  { title: "e-Lattes (leitura guiada)", href: "/niasci/elattes", requiresAuth: true },
+  { title: "Artigos científicos", href: "/niasci/artigos", requiresAuth: true },
+  { title: "Projetos de pesquisa", href: "/niasci/projetos", requiresAuth: true },
+  { title: "Planetário", href: "/niasci/planetario", requiresAuth: true },
+  { title: "Assistente IA", href: "/niasci/assistente", requiresAuth: true },
 ];
 
 /** Exemplo ilustrativo de como a LUPA marca evidências num edital. */
@@ -85,8 +85,8 @@ function AnnotatedEdital() {
         <ul className="mt-5 grid gap-2 sm:grid-cols-3" aria-label="Como a LUPA anota este trecho">
           {notes.map(({ Icon, tone, title, detail }) => (
             <li key={title} className={`rounded-lg border px-3 py-2 ${tone}`}>
-              <p className="flex items-center gap-1.5 text-[0.8125rem] font-semibold">
-                <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden /> {title}
+              <p className="flex items-start gap-1.5 text-[0.8125rem] font-semibold leading-snug">
+                <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden /> <span>{title}</span>
               </p>
               <p className="mt-0.5 text-[0.75rem] leading-snug text-ink-2">{detail}</p>
             </li>
@@ -108,17 +108,17 @@ export default function Home() {
       <section className="border-b border-hairline bg-white" aria-labelledby="hero-titulo">
         <div className="container mx-auto grid max-w-[75rem] items-center gap-12 px-4 py-14 sm:px-6 md:py-20 lg:grid-cols-[1.05fr_1fr] lg:px-8">
           <div>
-            <p className="eyebrow">NIASci · UnDF · Editais de pesquisa</p>
+            <p className="eyebrow">NIASci · UnDF · Editais e oportunidades públicas</p>
             <h1 id="hero-titulo" className="font-display mt-4 text-[2.25rem] font-bold leading-[1.05] text-ink sm:text-5xl lg:text-[3.25rem]">
-              Editais de pesquisa para docentes da UnDF, lidos com lupa.
+              Editais públicos e de pesquisa, lidos com lupa.
             </h1>
             <p className="mt-5 max-w-[34rem] text-[1.0625rem] leading-relaxed text-ink-2">
-              A LUPA reúne os <Term slug="edital">editais</Term> da FAPDF, compara cada um com o seu perfil e mostra o trecho do documento oficial
+              Para estudantes, docentes, pesquisadores e qualquer pessoa: a LUPA reúne <Term slug="edital">editais</Term> oficiais (começando pela FAPDF), compara com o seu perfil e mostra o trecho do documento oficial
               que sustenta cada informação: <Term slug="prazo">prazo</Term>, valor e requisito.
             </p>
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
               <Link href="/cadastro" className={buttonVariants({ size: "lg", className: "w-full sm:w-auto" })} data-testid="home-cta-cadastro">
-                Criar conta docente <ArrowRight className="h-4 w-4" aria-hidden />
+                Criar conta gratuita <ArrowRight className="h-4 w-4" aria-hidden />
               </Link>
               <Link href="/oportunidades" className={buttonVariants({ size: "lg", variant: "outline", className: "w-full sm:w-auto" })}>
                 Ver editais coletados
@@ -261,8 +261,13 @@ export default function Home() {
           <nav aria-label="Outros módulos do NIASci" className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
             <span className="text-slate-600">Outros módulos do NIASci:</span>
             {more.map((m) => (
-              <Link key={m.href} href={m.href} className="font-medium text-lens underline-offset-2 hover:underline">
-                {m.title}
+              <Link key={m.href} href={m.href} className="inline-flex items-center gap-1.5 font-medium text-lens underline-offset-2 hover:underline">
+                <span>{m.title}</span>
+                {m.requiresAuth && (
+                  <span className="rounded-full border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[0.65rem] font-normal text-slate-600 no-underline">
+                    pede conta
+                  </span>
+                )}
               </Link>
             ))}
           </nav>
@@ -275,12 +280,12 @@ export default function Home() {
           <div>
             <h2 id="comecar" className="font-display text-2xl font-bold text-ink md:text-[1.75rem]">Comece pelo seu perfil</h2>
             <p className="mt-2 max-w-xl text-ink-2">
-              Crie a conta com e-mail e senha, informe áreas e temas de pesquisa e veja os editais compatíveis, com a explicação de cada um. Você
+              Crie sua conta gratuita com e-mail e senha, informe seus objetivos, áreas e temas de interesse e veja os editais compatíveis, com a explicação de cada um. Você
               pode completar o resto depois.
             </p>
           </div>
           <Link href="/cadastro" className={buttonVariants({ size: "lg", className: "w-full shrink-0 md:w-auto" })}>
-            Criar conta docente
+            Criar conta gratuita
           </Link>
         </div>
       </section>

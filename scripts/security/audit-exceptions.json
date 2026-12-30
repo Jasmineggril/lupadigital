@@ -14,6 +14,76 @@
       "escopo": "ferramenta",
       "motivo": "Só no gerador de código orval, com padrões do próprio repositório; correção exige versão principal nova (11).",
       "revisar_ate": "2027-02-28"
+    },
+    {
+      "id": "GHSA-4x64-245j-54h4",
+      "pacote": "css-what",
+      "escopo": "producao",
+      "motivo": "Árvore do cheerio 1.2.0 (última publicada): cheerio-select/css-select pedem css-what ^6 e a correção só existe na 8 (API nova). Os seletores são escritos pelo próprio código, não por entrada do usuário; a falha é injeção/estouro com seletores artificialmente aninhados. Reavaliar quando cheerio/css-select publicarem suporte a css-what 8.",
+      "revisar_ate": "2027-03-30"
+    },
+    {
+      "id": "GHSA-2xp8-p559-r942",
+      "pacote": "css-what",
+      "escopo": "producao",
+      "motivo": "Mesma árvore do cheerio 1.2.0 (css-what ^6); correção exige versão principal nova (8). DoS com seletores profundos, gerados pelo próprio código. Reavaliar quando cheerio/css-select publicarem suporte a css-what 8.",
+      "revisar_ate": "2027-03-30"
+    },
+    {
+      "id": "GHSA-9j36-46c5-8qff",
+      "pacote": "css-what",
+      "escopo": "producao",
+      "motivo": "Mesma árvore do cheerio 1.2.0 (css-what ^6); correção exige versão principal nova (8). DoS com serialização de AST grande, gerado pelo próprio código. Reavaliar quando cheerio/css-select publicarem suporte a css-what 8.",
+      "revisar_ate": "2027-03-30"
+    },
+    {
+      "id": "GHSA-wp8c-jm64-5g84",
+      "pacote": "parse5",
+      "escopo": "producao",
+      "motivo": "cheerio 1.2.0 (última publicada) fixa parse5 ^7.3.0; a correção está na 8.1.1 (API nova). Risco: recusa de serviço ao analisar HTML malformado com surrogate incompleto — só no worker de scraping de páginas externas, sem execução de código. Reavaliar quando cheerio publicar suporte a parse5 8.",
+      "revisar_ate": "2027-03-30"
+    },
+    {
+      "id": "GHSA-42h4-gpjh-8xhf",
+      "pacote": "domutils",
+      "escopo": "producao",
+      "motivo": "Árvore do cheerio 1.2.0/cheerio-select 2.1.0 (domutils ^3); a correção está na 4.1.0, que exige domhandler 6 — incompatível com o cheerio. Risco: DoS por CPU em documentos HTML muito aninhados no scraping; sem execução de código. Reavaliar quando cheerio publicar atualização.",
+      "revisar_ate": "2027-03-30"
+    },
+    {
+      "id": "GHSA-qx47-vpjg-465w",
+      "pacote": "domutils",
+      "escopo": "producao",
+      "motivo": "Mesma árvore do cheerio 1.2.0 (domutils ^3); correção exige domhandler 6. DoS com documentos profundos no scraping; sem execução de código. Reavaliar quando cheerio publicar atualização.",
+      "revisar_ate": "2027-03-30"
+    },
+    {
+      "id": "GHSA-f3vc-4w2g-4762",
+      "pacote": "domutils",
+      "escopo": "producao",
+      "motivo": "Mesma árvore do cheerio 1.2.0 (domutils ^3); correção exige domhandler 6. Estouro de pilha com documentos profundos no scraping; sem execução de código. Reavaliar quando cheerio publicar atualização.",
+      "revisar_ate": "2027-03-30"
+    },
+    {
+      "id": "GHSA-5pwf-qwq7-cwxj",
+      "pacote": "domutils",
+      "escopo": "producao",
+      "motivo": "Mesma árvore do cheerio 1.2.0 (domutils ^3); correção exige domhandler 6. Estouro de pilha com documentos profundos no scraping; sem execução de código. Reavaliar quando cheerio publicar atualização.",
+      "revisar_ate": "2027-03-30"
+    },
+    {
+      "id": "GHSA-pvqx-4ghw-x6gp",
+      "pacote": "domutils",
+      "escopo": "producao",
+      "motivo": "Mesma árvore do cheerio 1.2.0 (domutils ^3); correção exige domhandler 6. DoS quadrático com documentos profundos no scraping; sem execução de código. Reavaliar quando cheerio publicar atualização.",
+      "revisar_ate": "2027-03-30"
+    },
+    {
+      "id": "GHSA-67qx-9g9r-35qr",
+      "pacote": "domutils",
+      "escopo": "producao",
+      "motivo": "Mesma árvore do cheerio 1.2.0 (domutils ^3); correção exige domhandler 6. DoS com feeds/HTML aninhado no scraping; sem execução de código. Reavaliar quando cheerio publicar atualização.",
+      "revisar_ate": "2027-03-30"
     }
   ]
 }

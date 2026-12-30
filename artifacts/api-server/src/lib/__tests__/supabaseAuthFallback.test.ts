@@ -4,7 +4,7 @@
  * Agora o token recusado localmente é validado pelo próprio Supabase Auth.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { clearAuthFallbackCache, verifyViaSupabaseAuth } from "../supabase";
+import { clearAuthFallbackCache, isLegacyHs256Jwt, verifyViaSupabaseAuth } from "../supabase";
 
 beforeEach(() => clearAuthFallbackCache());
 
@@ -46,5 +46,13 @@ describe("verifyViaSupabaseAuth", () => {
       .mockResolvedValueOnce({ data: { user }, error: null });
     expect(await verifyViaSupabaseAuth("tok-d", getUser as any)).toBeNull();
     expect(await verifyViaSupabaseAuth("tok-d", getUser as any)).toMatchObject({ sub: user.id });
+  });
+
+  it("isLegacyHs256Jwt aceita apenas JWT 3-partes com alg HS256 (evita DoS na API de Auth)", () => {
+    const b64 = (obj: unknown) => Buffer.from(JSON.stringify(obj)).toString("base64url");
+    expect(isLegacyHs256Jwt(`${b64({ alg: "HS256", typ: "JWT" })}.${b64({ sub: "u1" })}.sig`)).toBe(true);
+    expect(isLegacyHs256Jwt(`${b64({ alg: "ES256", typ: "JWT" })}.${b64({ sub: "u1" })}.sig`)).toBe(false);
+    expect(isLegacyHs256Jwt(`${b64({ alg: "RS256", typ: "JWT" })}.${b64({ sub: "u1" })}.sig`)).toBe(false);
+    expect(isLegacyHs256Jwt("random-garbage-token")).toBe(false);
   });
 });

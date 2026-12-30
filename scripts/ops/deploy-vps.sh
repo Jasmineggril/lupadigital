@@ -60,6 +60,11 @@ fi
 REPO_URL="${LUPA_REPO_URL:-https://github.com/Jasmineggril/lupadigital.git}"
 LUPA_DIR="${LUPA_DIR:-/var/www/lupadigital}"
 LUPA_BRANCH="${LUPA_BRANCH:-main}"
+# Guarda o que veio DE CONFIG antes de aplicar os padrões: se o servidor já
+# tem um app de produção (ex.: "lupadigital" na 3005), o deploy herda dele em
+# vez de criar um segundo app que ninguém serve.
+PORTA_CONFIGURADA="${LUPA_PORT:-}"
+APP_CONFIGURADO="${LUPA_APP_NAME:-}"
 LUPA_PORT="${LUPA_PORT:-3001}"
 LUPA_APP_NAME="${LUPA_APP_NAME:-lupadigital-api}"
 LUPA_WEB_ROOT="${LUPA_WEB_ROOT:-}"       # vazio = a própria saída do build do site
@@ -216,6 +221,37 @@ command -v pm2 >/dev/null 2>&1 || die "pm2 ausente. Instale: npm i -g pm2 && pm2
 
 ECOSYSTEM="$LUPA_DIR/deploy/vps/ecosystem.config.cjs"
 [ -f "$ECOSYSTEM" ] || die "configuração do pm2 não encontrada: $ECOSYSTEM"
+
+# Sem app/porta configurados explicitamente, herda do app de produção que já
+# roda no pm2. Sem isso o deploy criaria um SEGUNDO app ("lupadigital-api",
+# porta 3001) enquanto o nginx continua servindo outro ("lupadigital", 3005):
+# o site até atualiza, mas /api/healthz continua com o processo antigo.
+if [ -z "$APP_CONFIGURADO" ] || [ -z "$PORTA_CONFIGURADA" ]; then
+  detectado="$(pm2 jlist 2>/dev/null | node -e '
+    let d = "";
+    process.stdin.on("data", c => d += c).on("end", () => {
+      try {
+        const apps = JSON.parse(d).filter(a => /lupa/i.test(a.name || ""));
+        if (!apps.length) return;
+        const a = apps[0];
+        const env = (a.pm2_env && a.pm2_env.env) || {};
+        const porta = env.LUPA_PORT || env.PORT || (a.pm2_env && a.pm2_env.port) || "";
+        console.log(a.name + " " + porta);
+      } catch (e) { /* sem pm2 ou JSON estranho: fica no padrão */ }
+    });')" || true
+  if [ -n "$detectado" ]; then
+    nome_detectado="$(printf '%s' "$detectado" | cut -d' ' -f1)"
+    porta_detectada="$(printf '%s' "$detectado" | cut -d' ' -f2)"
+    if [ -z "$APP_CONFIGURADO" ] && [ -n "$nome_detectado" ]; then
+      log "app herdado do pm2: $nome_detectado (não configurado em $CONFIG)"
+      LUPA_APP_NAME="$nome_detectado"
+    fi
+    if [ -z "$PORTA_CONFIGURADA" ] && [ -n "$porta_detectada" ]; then
+      log "porta herdada do pm2: $porta_detectada (não configurada em $CONFIG)"
+      LUPA_PORT="$porta_detectada"
+    fi
+  fi
+fi
 
 log "reiniciando a API (porta $LUPA_PORT, app $LUPA_APP_NAME)"
 export LUPA_GIT_SHA="$SHA"

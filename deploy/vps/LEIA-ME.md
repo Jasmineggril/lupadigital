@@ -193,6 +193,47 @@ os logs e o step summary do Actions exigem sessão).
 | login manda para a Vercel                                                          | Redirect URLs do Supabase                                                                                                | §7                                                                                                                                                                   |
 | `/api` 502                                                                         | API caiu ou porta errada                                                                                                 | `pm2 logs lupadigital-api`, bater `LUPA_PORT` com o nginx                                                                                                            |
 
+## Deploy concorrente na VPS (causa raiz confirmada)
+
+**Confirmado em 2026-12-30 pelo relatório da branch `deploy-diag`** (run 52670386994):
+a chave SSH do deploy tem um _forced command_ — o servidor **ignora** o
+`bash -s` do workflow e roda um script próprio, que faz `git pull` + build
+completo + `pm2 reload` do app **`lupadigital`** na porta **3005**. Evidência
+direta do relatório:
+
+```
+> pnpm run typecheck && pnpm -r --if-present run build
+[PM2] Applying action reloadProcessId on app [lupadigital]
+curl: (7) Failed to connect to 127.0.0.1 port 3005
+Deploy concluído: e3e712e ...
+```
+
+Consequências observadas (todas explicadas):
+
+- o step _Publica (SSH)_ "passa" em ~35 s (é o build concorrente, não o nosso script);
+- `/deploy-sha.txt` nunca existe no ar (o script concorrente não o escreve) → check vermelho;
+- os mtimes do site mudam a cada conexão SSH (todo SSH dispara o build);
+- `/api/healthz` não mostra `version` (o pm2 do concorrente não recebe `LUPA_GIT_SHA`).
+
+**Remoção (na VPS, como root):**
+
+```bash
+grep -n 'command=' ~/.ssh/authorized_keys        # acha a linha do forced command
+# edite a linha removendo o trecho command="..."  (ou remova a chave inteira)
+nano ~/.ssh/authorized_keys
+# valide: o SSH comum deve passar a executar o que o cliente pedir
+```
+
+Depois disso o `scripts/ops/deploy-vps.sh` assume o deploy: ele **detecta sozinho**
+o app (`lupadigital`) e a porta (3005) que já rodam no pm2 — sem criar um
+segundo processo —, grava `deploy-sha.txt`, exporta `LUPA_GIT_SHA` e confirma
+ponta a ponta. Valores manuais (se preferir fixar): `LUPA_APP_NAME=lupadigital`
+e `LUPA_PORT=3005` em `/etc/lupadigital/deploy.env`.
+
+Se a intenção for manter o script do servidor como deploy oficial, o caminho
+inverso é desativar o workflow do GitHub e remover a escrita de `deploy-sha.txt`
+do nosso pipeline — mas aí o pipeline perde a confirmação de publicação.
+
 ## Fora do escopo deste pacote
 
 - **Backup do banco**: o mesmo da Vercel — ver `docs/operacao/seguranca-e-recuperacao.md`.

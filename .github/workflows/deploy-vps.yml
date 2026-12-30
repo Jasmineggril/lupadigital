@@ -60,6 +60,9 @@ jobs:
           SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
           KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
           EXPECT_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          # Faz o script emitir ::error/::notice no stdout: anotação do check-run
+          # é pública no repo, então o motivo da falha chega sem login no GitHub.
+          LUPA_CI_ANNOTATIONS: "1"
         run: |
           set -euo pipefail
           install -m 700 -d ~/.ssh
@@ -131,9 +134,18 @@ jobs:
           # Coleta os fatos que o check externo não vê: de onde o nginx serve,
           # onde o deploy-sha.txt parou, o que o pm2 está rodando e se existe
           # OUTRO mecanismo de deploy (cron, forced command) disputando o servidor.
+          # A primeira linha do /var/log/lupadigital-deploy.log prova se ESTE
+          # script rodou ou se o stdin não chegou (forced command).
           diagnostico="$(ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o BatchMode=yes \
               -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o LogLevel=ERROR \
               "$VPS_HOST" "PUBLIC_URL='$PUBLIC_URL' bash -s" 2>&1 <<'DIAG' || true
+          echo "### log persistente do deploy (/var/log/lupadigital-deploy.log)"
+          if [ -s /var/log/lupadigital-deploy.log ]; then
+            tail -n 30 /var/log/lupadigital-deploy.log | sed 's/^/    /'
+          else
+            echo "    VAZIO ou ausente: este script NUNCA rodou neste servidor (stdin não chegou ou forced command atendeu o SSH)"
+          fi
+          echo
           echo "### nginx: server_name x root"
           command -v nginx >/dev/null && nginx -T 2>/dev/null | grep -E 'server_name|^\s*root\s' | sed 's/^/    /' || echo "    nginx ausente"
           echo
@@ -176,6 +188,22 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           printf '%s\n' "$diagnostico"
+
+          # Anotações são públicas em repo público (diferente dos logs, que
+          # pedem login). Transcreve os achados decisivos para quem está de fora.
+          log_persistente="$(printf '%s\n' "$diagnostico" | sed -n '/log persistente do deploy/,/^$/p' | sed -n '2,32p')"
+          if printf '%s' "$log_persistente" | grep -q 'VAZIO ou ausente'; then
+            echo "::error title=O script de deploy nunca rodou na VPS::/var/log/lupadigital-deploy.log está vazio: o stdin do SSH não chegou ao script (ou uma forced command na chave atendeu o SSH com outra coisa). Verifique a chave VPS_SSH_PRIVATE_KEY e ~/.ssh/authorized_keys da VPS."
+          else
+            echo "::notice title=Últimas linhas do log de deploy na VPS::$(printf '%s' "$log_persistente" | tail -n 8 | tr '\n' ' | ')"
+          fi
+          if printf '%s' "$diagnostico" | grep -q 'root /'; then
+            raiz="$(printf '%s\n' "$diagnostico" | grep -m1 -oE 'root [^;]+' || true)"
+            echo "::notice title=Root do nginx na VPS::$raiz"
+          fi
+          if printf '%s' "$diagnostico" | grep -qE 'deploy-sha\.txt'; then
+            echo "::notice title=deploy-sha.txt encontrado no servidor::$(printf '%s\n' "$diagnostico" | grep -m3 'deploy-sha.txt' | tr '\n' ' | ')"
+          fi
 
       - name: Diagnóstico (banco, IA e versão)
         if: always()

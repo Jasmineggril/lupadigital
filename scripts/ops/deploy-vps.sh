@@ -30,7 +30,21 @@ CONFIG="${LUPA_DEPLOY_CONFIG:-/etc/lupadigital/deploy.env}"
 
 log()  { printf '[deploy-vps] %s\n' "$*"; }
 warn() { printf '[deploy-vps] AVISO: %s\n' "$*" >&2; }
-die()  { printf '[deploy-vps] ERRO: %s\n' "$*" >&2; exit 1; }
+# Registro persistente em /var/log: sobrevive a rebuilds do site e é lido pelo
+# step de diagnóstico. Se o log estiver vazio é sinal de que ESTE script nunca
+# rodu (ex.: a chave SSH tem forced command e o servidor ignora o stdin).
+marca() { printf '[%s] %s\n' "$(date -u +%FT%TZ)" "$*" >> /var/log/lupadigital-deploy.log 2>/dev/null || true; }
+die()  {
+  printf '[deploy-vps] ERRO: %s\n' "$*" >&2
+  marca "ERRO: $*"
+  # Sob o GitHub Actions, os logs do job exigem login para serem lidos de
+  # fora; a anotação do check-run é pública (repo público). É assim que o
+  # motivo exato da falha chega a quem não tem sessão no GitHub.
+  if [ -n "${LUPA_CI_ANNOTATIONS:-}" ]; then
+    printf '::error title=Deploy na VPS falhou::%s\n' "$*"
+  fi
+  exit 1
+}
 
 # ── 0. Configuração ───────────────────────────────────────────────────────────
 if [ -r "$CONFIG" ]; then
@@ -52,6 +66,12 @@ LUPA_WEB_ROOT="${LUPA_WEB_ROOT:-}"       # vazio = a própria saída do build do
 LUPA_PUBLIC_URL="${LUPA_PUBLIC_URL:-https://lupadigital.niaundf.cloud}"
 LUPA_RESET="${LUPA_RESET:-1}"            # 1 = git reset --hard (padrão de deploy)
 EXPECT_SHA="${1:-}"
+
+# Primeiro registro: se /var/log/lupadigital-deploy.log não ganhar esta linha,
+# ESTE script nunca rodou na VPS (o stdin não chegou ou outra chave/resposta
+# atendeu o SSH). O step de diagnóstico compara.
+marca "=== deploy-vps.sh iniciado (args: '${EXPECT_SHA}', exec como uid $(id -u), host $(hostname)) ==="
+marca "cwd=$(pwd) CONFIG=$CONFIG LUPA_DIR=$LUPA_DIR"
 
 # ── 1. Ferramentas ────────────────────────────────────────────────────────────
 command -v git  >/dev/null 2>&1 || die "git ausente neste servidor"
@@ -114,6 +134,7 @@ fi
 
 SHA="$(git rev-parse HEAD)"
 log "commit do repositório: $SHA"
+marca "repositório em $SHA (esperado: '${EXPECT_SHA:-nenhum}')"
 
 # ── 3. O código contém o commit que disparou o deploy? ────────────────────────
 if [ -n "$EXPECT_SHA" ]; then
@@ -171,11 +192,18 @@ else
 fi
 
 printf '%s\n' "$SHA" > "$WEB_ROOT/deploy-sha.txt"
+marca "deploy-sha.txt escrito em $WEB_ROOT/deploy-sha.txt (mtime: $(date -u +%FT%TZ))"
 
 # Confirmação de ponta a ponta: é como o workflow sabe que publicou. Obrigatória —
 # sem URL pública o deploy não tem como se confirmar e ficaria "verde" às cegas.
 [ -n "$LUPA_PUBLIC_URL" ] ||
   die "LUPA_PUBLIC_URL está vazia (confira $CONFIG) — sem ela o deploy não pode confirmar que o site publicou"
+# Contexto que vira anotação pública no Actions: se a conferência externa
+# reprovar, dá para comparar a URL usada aqui com o que o público vê.
+if [ -n "${LUPA_CI_ANNOTATIONS:-}" ]; then
+  printf '::notice title=Deploy VPS::SHA=%s URL=%s WEB_ROOT=%s nginx_root=%s\n' \
+    "$SHA" "$LUPA_PUBLIC_URL" "$WEB_ROOT" "${root_nginx:-não detectado}"
+fi
 log "confirmando em $LUPA_PUBLIC_URL/deploy-sha.txt"
 publicado="$(curl -fsS --max-time 10 "$LUPA_PUBLIC_URL/deploy-sha.txt" 2>/dev/null || true)"
 if [ "$publicado" != "$SHA" ]; then
@@ -196,6 +224,7 @@ export LUPA_APP_NAME
 pm2 startOrReload "$ECOSYSTEM" --update-env ||
   die "pm2 não conseguiu subir a API (veja: pm2 logs $LUPA_APP_NAME)"
 pm2 save >/dev/null 2>&1 || true
+marca "pm2 recarregado (app $LUPA_APP_NAME, LUPA_GIT_SHA=$SHA exportado no shell)"
 
 # ── 7. Esperar a API responder ────────────────────────────────────────────────
 ok=""
@@ -214,6 +243,7 @@ if [ -z "$ok" ]; then
 fi
 
 # ── 8. Resumo ─────────────────────────────────────────────────────────────────
+marca "=== deploy CONCLUÍDO: $SHA ==="
 log "──────────────────────────────────────────────"
 log "deploy concluído: $SHA"
 log "site:   $WEB_ROOT"

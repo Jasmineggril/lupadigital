@@ -38,6 +38,10 @@ jobs:
        github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # contents: write para o step de diagnóstico publicar o relatório na branch
+    # deploy-diag (repo público => legível sem login, diferente de logs/summary).
+    permissions:
+      contents: write
 
     steps:
       - uses: actions/checkout@v4
@@ -74,10 +78,11 @@ jobs:
           # command): nesse caso a VPS ignora o que vier daqui e roda o script
           # dela. Nos dois casos, quem manda é o código da main.
           # O exit code é o do deploy: falha no servidor = job vermelho aqui.
+          # LUPA_CI_ANNOTATIONS vai INLINE: variável de step não atravessa o SSH.
           ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o BatchMode=yes \
               -o StrictHostKeyChecking=yes -o ConnectTimeout=20 \
               -o ServerAliveInterval=15 -o LogLevel=ERROR \
-              "$VPS_HOST" "bash -s -- '$EXPECT_SHA'" < scripts/ops/deploy-vps.sh
+              "$VPS_HOST" "LUPA_CI_ANNOTATIONS=1 bash -s -- '$EXPECT_SHA'" < scripts/ops/deploy-vps.sh
 
       - name: Confere se o site publicou o commit
         env:
@@ -203,6 +208,29 @@ jobs:
           fi
           if printf '%s' "$diagnostico" | grep -qE 'deploy-sha\.txt'; then
             echo "::notice title=deploy-sha.txt encontrado no servidor::$(printf '%s\n' "$diagnostico" | grep -m3 'deploy-sha.txt' | tr '\n' ' | ')"
+          fi
+
+          # Logs e step summary exigem login no GitHub; um arquivo numa branch
+          # do repo público é legível por qualquer um (raw.githubusercontent).
+          # É por aqui que o relatório chega a quem não tem sessão.
+          {
+            echo "# Diagnóstico da VPS — run $GITHUB_RUN_ID ($(date -u +%FT%TZ))"
+            echo
+            echo "- commit: \`$GITHUB_SHA\`"
+            echo "- url: $GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID"
+            echo
+            printf '%s\n' "$diagnostico"
+          } > diagnostico-vps.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B deploy-diag >/dev/null 2>&1 || true
+          git add diagnostico-vps.md
+          if git commit -m "diagnóstico do deploy $GITHUB_RUN_ID" >/dev/null 2>&1; then
+            git push --force origin deploy-diag >/dev/null 2>&1 \
+              && echo "diagnóstico publicado em: $GITHUB_SERVER_URL/$REPO/blob/deploy-diag/diagnostico-vps.md" \
+              || echo "::warning::não consegui publicar diagnostico-vps.md na branch deploy-diag"
+          else
+            echo "::warning::não consegui commitar diagnostico-vps.md"
           fi
 
       - name: Diagnóstico (banco, IA e versão)

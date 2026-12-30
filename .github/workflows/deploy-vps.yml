@@ -79,10 +79,21 @@ jobs:
           # dela. Nos dois casos, quem manda é o código da main.
           # O exit code é o do deploy: falha no servidor = job vermelho aqui.
           # LUPA_CI_ANNOTATIONS vai INLINE: variável de step não atravessa o SSH.
+          set +e
           ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o BatchMode=yes \
               -o StrictHostKeyChecking=yes -o ConnectTimeout=20 \
               -o ServerAliveInterval=15 -o LogLevel=ERROR \
               "$VPS_HOST" "LUPA_CI_ANNOTATIONS=1 bash -s -- '$EXPECT_SHA'" < scripts/ops/deploy-vps.sh
+          rc=$?
+          set -e
+          # 255 = o próprio ssh não conseguiu falar com a VPS (timeout/redes).
+          # Nesse caso nem o script de diagnóstico conecta, então o motivo tem
+          # de ser anotado aqui, no próprio step.
+          if [ "$rc" -eq 255 ]; then
+            echo "::error title=SSH não conectou na VPS::timeout na porta 22 de $VPS_HOST. A porta está aberta para outras máquinas, então há bloqueio seletivo (fail2ban/iptables) ou o sshd caiu. Procedimento: deploy/vps/LEIA-ME.md"
+            exit 1
+          fi
+          exit "$rc"
 
       - name: Confere se o site publicou o commit
         env:

@@ -149,6 +149,19 @@ BUILD_WEB="$LUPA_DIR/artifacts/lupa-publica/dist/public"
 [ -d "$BUILD_WEB" ] || die "build do site não gerou $BUILD_WEB"
 WEB_ROOT="${LUPA_WEB_ROOT:-$BUILD_WEB}"
 
+# De onde o nginx SERVE o site é a referência: se o build ficar noutro lugar,
+# o deploy "passa" no servidor e o público continua vendo o site antigo.
+nginx_root_detectado() {
+  command -v nginx >/dev/null 2>&1 || return 0
+  nginx -T 2>/dev/null | awk '
+    /server_name/          { site = ($0 ~ /lupadigital/) }
+    site && $1 == "root"   { sub(/;$/, "", $2); print $2; exit }'
+}
+root_nginx="$(nginx_root_detectado)"
+if [ -n "$root_nginx" ] && [ "$root_nginx" != "$WEB_ROOT" ]; then
+  die "o nginx serve o site de $root_nginx, mas o build ficou em $WEB_ROOT. Defina LUPA_WEB_ROOT=$root_nginx em $CONFIG (ou aponte o root do nginx para $WEB_ROOT) e rode de novo."
+fi
+
 if [ "$WEB_ROOT" != "$BUILD_WEB" ]; then
   command -v rsync >/dev/null 2>&1 || die "LUPA_WEB_ROOT ($WEB_ROOT) difere do build e rsync não está instalado"
   log "publicando o site em $WEB_ROOT"
@@ -159,26 +172,16 @@ fi
 
 printf '%s\n' "$SHA" > "$WEB_ROOT/deploy-sha.txt"
 
-# Confirmação de ponta a ponta: o nginx precisa estar servindo ESTE diretório.
-# Para a mensagem de erro ser acionável, pergunta ao nginx de onde ele serve.
-nginx_root_detectado() {
-  command -v nginx >/dev/null 2>&1 || return 0
-  nginx -T 2>/dev/null | awk '
-    /server_name/          { site = ($0 ~ /lupadigital/) }
-    site && $1 == "root"   { sub(/;$/, "", $2); print $2; exit }'
-}
-
-if command -v curl >/dev/null 2>&1 && [ -n "$LUPA_PUBLIC_URL" ]; then
-  publicado="$(curl -fsS --max-time 10 "$LUPA_PUBLIC_URL/deploy-sha.txt" 2>/dev/null || true)"
-  if [ "$publicado" != "$SHA" ]; then
-    root_nginx="$(nginx_root_detectado)"
-    if [ -n "$root_nginx" ] && [ "$root_nginx" != "$WEB_ROOT" ]; then
-      die "o nginx serve o site de $root_nginx, mas o build ficou em $WEB_ROOT. Defina LUPA_WEB_ROOT=$root_nginx em $CONFIG (ou aponte o root do nginx para $WEB_ROOT) e rode de novo."
-    fi
-    die "o nginx não está servindo $WEB_ROOT (esperava $SHA em $LUPA_PUBLIC_URL/deploy-sha.txt, veio: '${publicado:-nada}'). Confira com: nginx -T | grep root"
-  fi
-  log "confirmado: $LUPA_PUBLIC_URL publica $SHA"
+# Confirmação de ponta a ponta: é como o workflow sabe que publicou. Obrigatória —
+# sem URL pública o deploy não tem como se confirmar e ficaria "verde" às cegas.
+[ -n "$LUPA_PUBLIC_URL" ] ||
+  die "LUPA_PUBLIC_URL está vazia (confira $CONFIG) — sem ela o deploy não pode confirmar que o site publicou"
+log "confirmando em $LUPA_PUBLIC_URL/deploy-sha.txt"
+publicado="$(curl -fsS --max-time 10 "$LUPA_PUBLIC_URL/deploy-sha.txt" 2>/dev/null || true)"
+if [ "$publicado" != "$SHA" ]; then
+  die "o nginx não está servindo $WEB_ROOT (esperava $SHA em $LUPA_PUBLIC_URL/deploy-sha.txt, veio: '${publicado:-nada}'). Confira com: nginx -T | grep root"
 fi
+log "confirmado: $LUPA_PUBLIC_URL publica $SHA"
 
 # ── 6. Reiniciar a API ────────────────────────────────────────────────────────
 command -v pm2 >/dev/null 2>&1 || die "pm2 ausente. Instale: npm i -g pm2 && pm2 startup"

@@ -116,6 +116,67 @@ jobs:
           fi
           echo "/api/healthz: $health"
 
+      - name: Diagnóstico no servidor (o site não confirmou o commit)
+        if: failure()
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -uo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/deploy
+          chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
+
+          # Coleta os fatos que o check externo não vê: de onde o nginx serve,
+          # onde o deploy-sha.txt parou, o que o pm2 está rodando e se existe
+          # OUTRO mecanismo de deploy (cron, forced command) disputando o servidor.
+          diagnostico="$(ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o BatchMode=yes \
+              -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o LogLevel=ERROR \
+              "$VPS_HOST" "PUBLIC_URL='$PUBLIC_URL' bash -s" 2>&1 <<'DIAG' || true
+          echo "### nginx: server_name x root"
+          command -v nginx >/dev/null && nginx -T 2>/dev/null | grep -E 'server_name|^\s*root\s' | sed 's/^/    /' || echo "    nginx ausente"
+          echo
+          echo "### deploy-sha.txt (find nos diretórios comuns)"
+          find /var/www /srv /opt /home -maxdepth 7 -name deploy-sha.txt -exec ls -l {} \; 2>/dev/null | sed 's/^/    /' || true
+          echo "    (fim do find)"
+          echo
+          echo "### o que o site público responde agora"
+          echo "    deploy-sha.txt: $(curl -fsS --max-time 8 "$PUBLIC_URL/deploy-sha.txt" 2>/dev/null | head -c 120 | tr -d '\n' || echo '(não é um sha)')"
+          echo "    healthz:        $(curl -fsS --max-time 8 "$PUBLIC_URL/api/healthz" 2>/dev/null || echo '(sem resposta)')"
+          echo
+          echo "### pm2"
+          command -v pm2 >/dev/null && pm2 list --no-color 2>/dev/null | sed 's/^/    /' || echo "    pm2 ausente"
+          echo "    LUPA_GIT_SHA/PORT vistos pelo pm2:"
+          command -v pm2 >/dev/null && pm2 jlist 2>/dev/null | tr ',' '\n' | grep -E 'LUPA_GIT_SHA|"PORT"' | sed 's/^/      /' || true
+          echo
+          echo "### repositório e config (sem segredos)"
+          for d in /var/www/lupadigital /srv/lupadigital /opt/lupadigital; do
+            [ -d "$d/.git" ] && echo "    $d: $(git -C "$d" log -1 --format='%h %s' 2>/dev/null)"
+          done
+          echo "    LUPA_* em /etc/lupadigital/deploy.env:"
+          [ -r /etc/lupadigital/deploy.env ] && grep -E '^LUPA_' /etc/lupadigital/deploy.env | sed 's/^/      /' || echo "      (sem arquivo)"
+          echo
+          echo "### outros mecanismos de deploy"
+          echo "    crontab (root):"
+          crontab -l 2>/dev/null | grep -v '^#' | sed 's/^/      /' || echo "      (vazio)"
+          echo "    cron.d:"
+          ls -l /etc/cron.d/ 2>/dev/null | sed 's/^/      /' || true
+          echo "    forced command na chave do deploy:"
+          grep -h 'command=' ~/.ssh/authorized_keys /root/.ssh/authorized_keys 2>/dev/null | sed 's/^/      /' || echo "      (nenhum)"
+          echo "    outros checkouts:"
+          find / -maxdepth 4 -name '.git' -type d 2>/dev/null | grep -vE '^/proc|^/sys|lupadigital' | sed 's/^/      /' || true
+          DIAG
+          )"
+
+          {
+            echo "## Diagnóstico da VPS (o check do deploy falhou)"
+            echo '```'
+            printf '%s\n' "$diagnostico"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "$diagnostico"
+
       - name: Diagnóstico (banco, IA e versão)
         if: always()
         env:

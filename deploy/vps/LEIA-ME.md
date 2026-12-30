@@ -181,17 +181,17 @@ Todo deploy que falha publica o relatório completo do servidor em
 (branch `deploy-diag`, arquivo novo a cada falha — legível sem login no GitHub;
 os logs e o step summary do Actions exigem sessão).
 
-| sintoma                                                                            | causa provável                                                                                                           | correção                                                                                                                                                             |
-| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| job verde, site antigo                                                             | (caso antigo) SSH sem comando nenhum                                                                                     | já corrigido: o workflow envia o script e confere `deploy-sha.txt`                                                                                                   |
-| job vermelho: "segredos ausentes"                                                  | `VPS_SSH_PRIVATE_KEY`/`VPS_KNOWN_HOSTS` não cadastrados                                                                  | §6                                                                                                                                                                   |
-| job vermelho: "SSH não conectou na VPS" (timeout na porta 22)                      | fail2ban/iptables banindo os runners do GitHub, ou sshd fora — de outras máquinas a porta responde normalmente           | `ufw status`/`fail2ban-client status` na VPS, liberar o IP; se o sshd caiu, `systemctl status ssh`                                                                   |
-| job vermelho: "o site não publicou deploy-sha.txt"                                 | root do nginx aponta para outro diretório, ou o repositório está em outro caminho                                        | `LUPA_WEB_ROOT`/`LUPA_DIR` em `/etc/lupadigital/deploy.env`; o relatório em `deploy-diag` já traz o root do nginx, o `find` do `deploy-sha.txt`, o pm2 e os crontabs |
-| check falha mas o site mudou sozinho depois, e `/api/healthz` não mostra `version` | **outro mecanismo de deploy** no servidor (cron, cópia antiga do script, forced command na chave) disputando com o nosso | conferir a seção _outros mecanismos de deploy_ do step de diagnóstico e desativar o concorrente                                                                      |
-| job vermelho: "pm2 ausente" / "pnpm ausente"                                       | servidor sem ferramentas                                                                                                 | §2                                                                                                                                                                   |
-| análises falham                                                                    | sem `GROQ_API_KEY`                                                                                                       | §3 + reiniciar                                                                                                                                                       |
-| login manda para a Vercel                                                          | Redirect URLs do Supabase                                                                                                | §7                                                                                                                                                                   |
-| `/api` 502                                                                         | API caiu ou porta errada                                                                                                 | `pm2 logs lupadigital-api`, bater `LUPA_PORT` com o nginx                                                                                                            |
+| sintoma                                                                    | causa provável                                                                                                        | correção                                                                                                        |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| job verde, site antigo                                                     | (caso antigo) SSH sem comando nenhum                                                                                  | já corrigido: o workflow envia o script e confere `deploy-sha.txt`                                              |
+| job vermelho: "segredos ausentes"                                          | `VPS_SSH_PRIVATE_KEY`/`VPS_KNOWN_HOSTS` não cadastrados                                                               | §6                                                                                                              |
+| job vermelho: "SSH não conectou na VPS" (timeout na porta 22)              | fail2ban/iptables banindo os runners do GitHub, ou sshd fora — de outras máquinas a porta responde normalmente        | `ufw status`/`fail2ban-client status` na VPS, liberar o IP; se o sshd caiu, `systemctl status ssh`              |
+| job vermelho: "o código da main não está publicado"                        | build da VPS não publicou o bundle esperado (deploy não rodou, ou node/pnpm divergentes mudaram o hash)               | conferir qual `assets/index-*.js` o site serve × o do nosso build; ver _Deploy concorrente na VPS_ abaixo       |
+| check falha mas o site muda sozinho, e `/api/healthz` não mostra `version` | **deploy do Enomoto** via forced command na chave SSH (confirmado em 2026-12-30) — roda git pull + build + pm2 reload | conviver (o check por bundle cobre) ou Opção A: ele acrescenta `deploy-sha.txt` + `LUPA_GIT_SHA` no script dele |
+| job vermelho: "pm2 ausente" / "pnpm ausente"                               | servidor sem ferramentas                                                                                              | §2                                                                                                              |
+| análises falham                                                            | sem `GROQ_API_KEY`                                                                                                    | §3 + reiniciar                                                                                                  |
+| login manda para a Vercel                                                  | Redirect URLs do Supabase                                                                                             | §7                                                                                                              |
+| `/api` 502                                                                 | API caiu ou porta errada                                                                                              | `pm2 logs lupadigital-api`, bater `LUPA_PORT` com o nginx                                                       |
 
 ## Deploy concorrente na VPS (causa raiz confirmada)
 
@@ -211,11 +211,27 @@ Deploy concluído: e3e712e ...
 Consequências observadas (todas explicadas):
 
 - o step _Publica (SSH)_ "passa" em ~35 s (é o build concorrente, não o nosso script);
-- `/deploy-sha.txt` nunca existe no ar (o script concorrente não o escreve) → check vermelho;
+- `/deploy-sha.txt` nunca existe no ar (o script concorrente não o escreve);
 - os mtimes do site mudam a cada conexão SSH (todo SSH dispara o build);
 - `/api/healthz` não mostra `version` (o pm2 do concorrente não recebe `LUPA_GIT_SHA`).
 
-**Remoção (na VPS, como root):**
+**Como o pipeline convive com isso (em vigor):** o check não depende mais do
+`deploy-sha.txt`. O workflow compila o site no próprio runner e confere se o
+servidor serve o **mesmo bundle** (`assets/index-<hash>.js`) — o Vite é
+determinístico, mesmo `pnpm-lock.yaml` ⇒ mesmo hash. O step _Publica (SSH)_
+continua sendo o gatilho: é ele que dispara o build do Enomoto na VPS. O
+`deploy-sha.txt` e o `version` no `healthz` só entram quando o script do
+Enomoto passar a escrevê-los (Opção A abaixo).
+
+**Opção A — coordenar com o Enomoto (completa a ponta a ponta):** pedir para
+ele acrescentar no final do script dele:
+
+```bash
+git rev-parse HEAD > <root-do-nginx>/deploy-sha.txt   # caminho servido pelo nginx
+# e exportar LUPA_GIT_SHA=$(git rev-parse HEAD) ao pm2 (startOrReload --update-env)
+```
+
+**Opção B — normalizar a chave (nosso script assume o deploy):**
 
 ```bash
 grep -n 'command=' ~/.ssh/authorized_keys        # acha a linha do forced command
@@ -230,9 +246,8 @@ segundo processo —, grava `deploy-sha.txt`, exporta `LUPA_GIT_SHA` e confirma
 ponta a ponta. Valores manuais (se preferir fixar): `LUPA_APP_NAME=lupadigital`
 e `LUPA_PORT=3005` em `/etc/lupadigital/deploy.env`.
 
-Se a intenção for manter o script do servidor como deploy oficial, o caminho
-inverso é desativar o workflow do GitHub e remover a escrita de `deploy-sha.txt`
-do nosso pipeline — mas aí o pipeline perde a confirmação de publicação.
+**Atenção:** remover o forced command desativa o deploy do Enomoto — combine
+antes com ele qual dos dois passa a ser o oficial.
 
 ## Fora do escopo deste pacote
 

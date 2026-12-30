@@ -5,10 +5,12 @@ name: Deploy LUPA Digital (VPS)
 #
 # O que faz:
 #   1. confere se os segredos VPS_SSH_PRIVATE_KEY e VPS_KNOWN_HOSTS existem;
-#   2. envia scripts/ops/deploy-vps.sh por SSH (atualiza o repositório, compila,
-#      publica o site e reinicia a API no pm2);
-#   3. só fica verde se o site confirmar o commit publicado (deploy-sha.txt e
-#      /api/healthz). Um deploy que não acontece FALHA o job.
+#   2. envia scripts/ops/deploy-vps.sh por SSH (o forced command da VPS hoje
+#      roda o deploy do Enomoto — ver deploy/vps/LEIA-ME.md — mas o script
+#      assume quando a chave for normalizada);
+#   3. compara o bundle do site publicado com o do nosso build (o Vite é
+#      determinístico: mesmo lockfile => mesmo index-<hash>.js). Só fica verde
+#      se o código da main estiver no ar. Um deploy ausente FALHA o job.
 #
 # Configuração do servidor: deploy/vps/LEIA-ME.md
 on:
@@ -95,38 +97,58 @@ jobs:
           fi
           exit "$rc"
 
+      # O deploy da VPS é feito por OUTRO mecanismo (forced command do Enomoto,
+      # ver deploy/vps/LEIA-ME.md), que não escreve deploy-sha.txt. Para saber se
+      # o código da main está no ar sem depender dele, compilamos o site aqui e
+      # conferimos se o servidor serve o MESMO bundle: o Vite é determinístico
+      # (mesmo pnpm-lock.yaml => mesmo index-<hash>.js em qualquer máquina).
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Compila o site (bundle esperado)
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile --prod=false
+          pnpm --filter @workspace/lupa-publica run build
+          esperado="$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' \
+            artifacts/lupa-publica/dist/public/index.html | head -n1)"
+          if [ -z "$esperado" ]; then
+            echo "::error::não consegui ler o bundle principal do build (index.html sem assets/index-*.js)"
+            exit 1
+          fi
+          echo "BUNDLE_ESPERADO=$esperado" >> "$GITHUB_ENV"
+          echo "bundle esperado: $esperado"
+
       - name: Confere se o site publicou o commit
         env:
           EXPECT_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           set -euo pipefail
 
-          # O deploy grava deploy-sha.txt na raiz do site. Se não aparecer em
-          # ~6 minutos, o deploy não aconteceu (mesmo que o SSH tenha "passado").
-          sha=""
-          for _ in $(seq 1 36); do
-            corpo="$(curl -fsS --max-time 10 "$PUBLIC_URL/deploy-sha.txt" 2>/dev/null || true)"
-            if printf '%s' "$corpo" | grep -Eq '^[0-9a-f]{40}$'; then
-              sha="$(printf '%s' "$corpo" | tr -d '[:space:]')"
+          # O SSH acima disparou o build do deploy concorrente; o nosso build
+          # deu tempo de terminar. Confirmamos pelo bundle no ar (6 x 10s de folga).
+          no_ar=""
+          for _ in $(seq 1 6); do
+            if curl -fsSI --max-time 10 "$PUBLIC_URL/$BUNDLE_ESPERADO" >/dev/null 2>&1; then
+              no_ar=1
               break
             fi
             sleep 10
           done
 
-          if [ -z "$sha" ]; then
-            echo "::error::O site não publicou deploy-sha.txt. Causa já confirmada: forced command na chave SSH — o servidor roda OUTRO deploy (build + pm2 reload) e ignora o nosso script. Correção: deploy/vps/LEIA-ME.md, seção 'Deploy concorrente na VPS'."
+          if [ -z "$no_ar" ]; then
+            servido="$(curl -fsS --max-time 10 "$PUBLIC_URL/" 2>/dev/null \
+              | grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' | head -n1 || true)"
+            echo "::error title=O código da main não está publicado::esperado $BUNDLE_ESPERADO (commit $EXPECT_SHA); o site serve '${servido:-nenhum bundle}'. Ou o build da VPS divergiu (node/pnpm diferentes) ou o deploy não rodou. Procedimento: deploy/vps/LEIA-ME.md"
             exit 1
           fi
-
-          main_tip="$(curl -fsS --max-time 15 "https://api.github.com/repos/$REPO/commits/main" | jq -r .sha)"
-          if [ "$sha" = "$EXPECT_SHA" ]; then
-            echo "No ar: $sha (commit do deploy)"
-          elif [ "$sha" = "$main_tip" ]; then
-            echo "No ar: $sha — mais novo que $EXPECT_SHA; outro push chegou antes e a main está inteira publicada"
-          else
-            echo "::error::No ar está $sha, mas o esperado era $EXPECT_SHA (main: $main_tip). O site não foi atualizado."
-            exit 1
-          fi
+          echo "No ar: $PUBLIC_URL/$BUNDLE_ESPERADO (bundle do $EXPECT_SHA)"
 
           health="$(curl -fsS --max-time 10 "$PUBLIC_URL/api/healthz")"
           if ! printf '%s' "$health" | grep -q '"status":"ok"'; then
